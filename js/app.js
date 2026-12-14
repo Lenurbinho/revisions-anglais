@@ -1,11 +1,15 @@
-import { corrigerConjugaison, corrigerVocabulaire, comparerParole } from './correction.js';
+import { corrigerConjugaison, corrigerVocabulaire, corrigerPhrase, corrigerDictee, corrigerForme, comparerParole } from './correction.js';
+import { sansMarques, phraseConjugaison, phraseChoix, troisFormes } from './textes.js';
+import { creerJeux } from './jeux.js';
 import { noter, choisir, acquis } from './progression.js';
-import { ouvrir } from './coffre.js';
-import { capacites, lire, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
+import { ouvrir, ouvrirPaquet } from './coffre.js';
+import { capacites, lire, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
 
 const racine = document.getElementById('app');
 const LONGUEUR = 10;
 let lecons = [];
+let familles = []; // verbes irréguliers
+let jeux = null;
 let nettoyer = () => {}; // arrête micro et son quand on quitte un écran
 
 const h = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -35,41 +39,82 @@ const CLE_PORTEE = 'anglais-portee';
 let portee = 'tout';
 const actives = () => (portee === 'tout' ? lecons : lecons.filter((l) => l.id === portee));
 const tous = (champ) => actives().flatMap((l) => l[champ] || []);
+const tousVerbes = () => familles.flatMap((f) => f.verbes);
 
-/* ---------- Accueil ---------- */
+/* ---------- Exercices proposés ---------- */
 const EXERCICES = {
-  traduire: { titre: 'Vocabulaire', detail: 'Français vers anglais', champ: 'vocabulaire', cle: (x) => x.id + '>en' },
-  comprendre: { titre: 'Vocabulaire', detail: 'Anglais vers français', champ: 'vocabulaire', cle: (x) => x.id + '>fr' },
-  temps: { titre: 'Quel temps ?', detail: "Reconnaître le temps et l'indice", champ: 'temps', cle: (x) => x.id },
-  conjugaison: { titre: 'Conjugue', detail: 'Écrire la bonne forme du verbe', champ: 'conjugaison', cle: (x) => x.id },
+  traduire: { titre: 'Vocabulaire', detail: 'Français vers anglais', banque: () => tous('vocabulaire'), cle: (x) => x.id + '>en', poser: poserEcrit },
+  comprendre: { titre: 'Vocabulaire', detail: 'Anglais vers français', banque: () => tous('vocabulaire'), cle: (x) => x.id + '>fr', poser: poserEcrit },
+  choix: { titre: 'Choisis', detail: 'Situations, petits mots, nuances', banque: () => tous('choix'), cle: (x) => x.id, poser: poserChoix },
+  temps: { titre: 'Quel temps ?', detail: "Reconnaître le temps et l'indice", banque: () => tous('temps'), cle: (x) => x.id, poser: poserTemps },
+  conjugaison: { titre: 'Conjugue', detail: 'Écrire la bonne forme du verbe', banque: () => tous('conjugaison'), cle: (x) => x.id, poser: poserEcrit },
+  corriger: { titre: 'Corrige la phrase', detail: 'Les erreurs à ne plus faire', banque: () => tous('corriger'), cle: (x) => x.id, poser: poserEcrit },
+  ordre: { titre: "Remets dans l'ordre", detail: 'Construire une phrase entière', banque: () => tous('ordre'), cle: (x) => x.id, poser: poserOrdre },
+  dictee: { titre: 'Écoute et écris', detail: 'Dictée, puis trouver le temps', banque: dictees, cle: (x) => x.id + '>dictee', poser: poserEcrit },
+  entendre: { titre: "Qu'entends-tu ?", detail: 'right ou light, thirteen ou thirty', banque: paires, cle: (x) => 'ent-' + x.en, poser: poserEntendre },
+  verbes: { titre: 'Trois formes', detail: 'Écrire le prétérit et le participe', banque: () => tousVerbes().filter((v) => v.usuel), cle: (x) => x.id, poser: poserVerbe, horsLecon: true },
+  verbesTous: { titre: 'Trois formes', detail: 'Toute la liste', banque: tousVerbes, cle: (x) => x.id, poser: poserVerbe, horsLecon: true },
 };
 
+function dictees() {
+  return [
+    ...tous('temps').map((t) => ({ id: t.id, en: sansMarques(t.phrase), temps: t })),
+    ...tous('ordre').map((o) => ({ id: o.id, en: o.en, fr: o.fr })),
+  ].filter((d) => !/\d/.test(d.en)); // les chiffres s'écrivent de trop de façons
+}
+function paires() {
+  const vus = new Set();
+  return tous('parler').flatMap((g) => g.items).filter((i) => i.contraste && !vus.has(i.en) && vus.add(i.en));
+}
+
+/* ---------- Accueil ---------- */
+const entree = (vers, titre, detail = '', compte = '') => `<button class="entree" data-aller="${vers}"><span><strong>${titre}</strong>${detail ? `<small>${detail}</small>` : ''}</span>${compte ? `<span class="compte">${compte}</span>` : ''}</button>`;
+const rubrique = (titre, contenu) => (contenu ? `<h2>${titre}</h2><div class="liste">${contenu}</div>` : '');
+
 function accueil() {
-  const choix = lecons.length > 1
-    ? `<select id="portee" aria-label="Choisir la leçon">
-        <option value="tout">Tout le programme</option>
-        ${lecons.map((l) => `<option value="${l.id}" ${l.id === portee ? 'selected' : ''}>${h(l.titre)} : ${h(l.sousTitre)}</option>`).join('')}
-      </select>`
-    : `<p class="doux" style="margin-top:6px">${h(lecons[0].sousTitre)}</p>`;
-  const fiches = actives().flatMap((l) => l.fiches.map((f) => `<button class="entree" data-aller="#/fiche/${l.id}/${f.id}"><strong>${h(f.titre)}</strong></button>`)).join('');
-  const exos = Object.entries(EXERCICES).map(([k, x]) => {
-    const ids = tous(x.champ).map(x.cle);
-    return ids.length ? `<button class="entree" data-aller="#/exercice/${k}"><span><strong>${x.titre}</strong><small>${x.detail}</small></span><span class="compte">${acquis(ids)} / ${ids.length}</span></button>` : '';
+  const choix = `<select id="portee" aria-label="Choisir la leçon">
+      <option value="tout">Tout le programme</option>
+      ${lecons.map((l) => `<option value="${l.id}" ${l.id === portee ? 'selected' : ''}>${h(l.titre)} : ${h(l.sousTitre)}</option>`).join('')}
+    </select>`;
+  // Une leçon : ses fiches. Tout le programme : une ligne par leçon.
+  const seule = portee === 'tout' ? null : actives()[0];
+  const fiches = seule
+    ? seule.fiches.map((f) => entree(`#/fiche/${seule.id}/${f.id}`, h(f.titre))).join('')
+    : lecons.map((l) => entree(`#/lecon/${l.id}/fiches`, h(l.titre), h(l.sousTitre), `${l.fiches.length} fiches`)).join('');
+  const parler = seule
+    ? seule.parler.map((g) => entree(`#/parler/${seule.id}/${g.id}`, h(g.titre), '', g.items.length)).join('')
+    : lecons.map((l) => entree(`#/lecon/${l.id}/parler`, h(l.titre), l.parler.map((g) => h(g.titre)).join(', '))).join('');
+  const exos = Object.entries(EXERCICES).filter(([, x]) => !x.horsLecon).map(([k, x]) => {
+    const ids = x.banque().map(x.cle);
+    return ids.length ? entree(`#/exercice/${k}`, x.titre, x.detail, `${acquis(ids)} / ${ids.length}`) : '';
   }).join('');
-  const parler = actives().flatMap((l) => l.parler.map((g) => `<button class="entree" data-aller="#/parler/${l.id}/${g.id}"><strong>${h(g.titre)}</strong><span class="compte">${g.items.length}</span></button>`)).join('');
+  const lire = actives().flatMap((l) => (l.comprehension || []).map((c) => entree(`#/comprendre/${l.id}/${c.id}`, h(c.titre), c.sorte === 'dialogue' ? 'Dialogue et questions' : 'Texte et questions'))).join('');
+  const usuels = tousVerbes().filter((v) => v.usuel).map((v) => v.id);
 
   afficher(`
-    <h1>${lecons.length > 1 ? 'Anglais' : h(lecons[0].titre)}</h1>
+    <h1>Anglais</h1>
     ${choix}
-    <h2>Réviser</h2><div class="liste">${fiches}</div>
-    <h2>S'entraîner</h2><div class="liste">${exos}</div>
-    <h2>Parler</h2><div class="liste">${parler}</div>
+    <div class="espace"><button class="bouton plein" data-aller="#/seance">Séance du jour, 10 minutes</button></div>
+    ${rubrique('Réviser', fiches)}
+    ${rubrique("S'entraîner", exos)}
+    ${rubrique('Jeux', jeux?.menu())}
+    ${rubrique('Comprendre', lire)}
+    ${rubrique('Parler', parler)}
+    ${rubrique('Verbes irréguliers', entree('#/verbes', 'La liste, par familles') + entree('#/exercice/verbes', 'Trois formes', 'Les verbes usuels', `${acquis(usuels)} / ${usuels.length}`) + entree('#/exercice/verbesTous', 'Trois formes', 'Toute la liste', `${acquis(tousVerbes().map((v) => v.id))} / ${tousVerbes().length}`))}
     <p class="espace"><button class="lien" data-aller="#/micro">Tester le son et le micro</button></p>`);
-  $('#portee')?.addEventListener('change', (e) => {
+  $('#portee').addEventListener('change', (e) => {
     portee = e.target.value;
     try { localStorage.setItem(CLE_PORTEE, portee); } catch { /* sans importance */ }
     accueil();
   });
+}
+
+function sommaire(idLecon, genre) {
+  const l = lecons.find((x) => x.id === idLecon);
+  if (!l) return accueil();
+  afficher(`${retour()}<h1>${h(l.titre)}</h1><p class="doux" style="margin-top:6px">${h(l.sousTitre)}</p><div class="liste espace">${genre === 'parler'
+    ? l.parler.map((g) => entree(`#/parler/${l.id}/${g.id}`, h(g.titre), '', g.items.length)).join('')
+    : l.fiches.map((f) => entree(`#/fiche/${l.id}/${f.id}`, h(f.titre))).join('')}</div>`);
 }
 
 /* ---------- Fiches ---------- */
@@ -89,158 +134,337 @@ function fiche(idLecon, idFiche) {
   const f = l?.fiches.find((x) => x.id === idFiche);
   if (!f) return accueil();
   const suite = l.fiches[l.fiches.indexOf(f) + 1];
-  afficher(`${retour()}<h1>${h(f.titre)}</h1>${f.blocs.map((b) => BLOCS[b.type](b)).join('')}
+  afficher(`${portee === 'tout' ? retour(`#/lecon/${l.id}/fiches`, h(l.titre)) : retour()}<h1>${h(f.titre)}</h1>${f.blocs.map((b) => BLOCS[b.type](b)).join('')}
     <div class="pile espace"><button class="bouton plein" data-aller="${suite ? `#/fiche/${l.id}/${suite.id}` : '#/'}">${suite ? 'Fiche suivante' : "Retour à l'accueil"}</button></div>`);
 }
 
-/* ---------- Exercices ---------- */
+/* ---------- Verbes irréguliers ---------- */
+let usuelsSeuls = true;
+function listeVerbes() {
+  afficher(`${retour()}<h1>Verbes irréguliers</h1>
+    <div class="bascule"><button data-usuels="oui" aria-pressed="${usuelsSeuls}">Usuels</button><button data-usuels="non" aria-pressed="${!usuelsSeuls}">Tous</button></div>
+    ${familles.map((f) => {
+      const v = f.verbes.filter((x) => x.usuel || !usuelsSeuls);
+      return v.length ? `<h2>${h(f.titre)}</h2><p class="doux petit">${h(f.conseil)}</p><div class="liste">${v.map((x) => `<button class="verbe-ligne" data-dire="${h(troisFormes(x))}" aria-label="Écouter ${h(troisFormes(x))}"><span class="formes" lang="en"><b>${h(x.base)}</b><b>${h(x.passe.join(' / '))}</b><b>${h(x.participe.join(' / '))}</b></span><small>${h(x.fr)}</small></button>`).join('')}</div>` : '';
+    }).join('')}
+    <div class="pile espace"><button class="bouton plein" data-aller="#/exercice/${usuelsSeuls ? 'verbes' : 'verbesTous'}">M'entraîner</button></div>`);
+  racine.querySelectorAll('[data-usuels]').forEach((b) => b.addEventListener('click', () => { usuelsSeuls = b.dataset.usuels === 'oui'; listeVerbes(); }));
+}
+
+/* ---------- Compréhension ---------- */
+function comprendreTexte(idLecon, id) {
+  const c = lecons.find((x) => x.id === idLecon)?.comprehension?.find((x) => x.id === id);
+  if (!c) return accueil();
+  const dialogue = c.sorte === 'dialogue';
+  const textes = c.paragraphes.map((p) => p.en || p);
+  let visible = !dialogue;
+  const montrer = () => {
+    afficher(`${retour()}<h1 lang="en">${h(c.titre)}</h1>
+      <p class="espace">${dialogue ? "Écoute une première fois sans lire. Affiche le texte ensuite, si tu en as besoin." : "Lis une fois pour l'idée générale, puis une seconde fois pour les détails."}</p>
+      <div class="rangee"><button class="bouton ${dialogue ? 'plein' : ''}" id="toutLire">Tout écouter</button><button class="bouton" id="voir">${visible ? 'Cacher le texte' : 'Afficher le texte'}</button></div>
+      ${visible ? `<div class="texte">${c.paragraphes.map((p) => `<div class="replique">${p.qui ? `<small>${h(p.qui)}</small>` : ''}<button class="dire" data-dire="${h(p.en || p)}" aria-label="Écouter ce passage"><span lang="en">${h(p.en || p)}</span>${SON}</button></div>`).join('')}</div>` : ''}
+      <div class="pile espace"><button class="bouton ${dialogue ? '' : 'plein'}" id="questions">Répondre aux ${c.questions.length} questions</button></div>`);
+    $('#toutLire').addEventListener('click', () => lireSuite(textes));
+    $('#voir').addEventListener('click', () => { visible = !visible; montrer(); });
+    $('#questions').addEventListener('click', () => lancerSerie(c.titre, c.questions.map((item) => ({ type: 'choix', item })), { refaire: montrer, dansLOrdre: true }));
+  };
+  nettoyer = silence;
+  montrer();
+}
+
+/* ---------- Séries d'exercices ---------- */
 const TEMPS = ['Present Simple', 'Present Continuous', 'Past Simple', 'Past Continuous', 'Present Perfect', 'Present Perfect Continuous'];
+const melange = (t) => choisir(t, t.length, () => '');
 
 const avecMarques = (p, indices) => h(p)
   .replace(/\[(.+?)\]/g, '<span class="verbe">$1</span>')
   .replace(/\{(.+?)\}/g, indices ? '<mark>$1</mark>' : '$1');
-const sansMarques = (p) => p.replace(/[[\]{}]/g, '');
 
 function exercice(type) {
   const x = EXERCICES[type];
-  const banque = x ? tous(x.champ) : [];
+  const banque = x ? x.banque() : [];
   if (!banque.length) return accueil();
-  lancerSerie(type, choisir(banque, LONGUEUR, x.cle));
+  lancerSerie(x.titre, choisir(banque, LONGUEUR, x.cle).map((item) => ({ type, item })), { refaire: () => exercice(type) });
 }
 
-function lancerSerie(type, items) {
+// Un mélange de tous les types, avec en priorité ce qui est à revoir.
+function seance() {
+  const parType = { traduire: 3, comprendre: 1, choix: 2, temps: 1, conjugaison: 2, corriger: 1, ordre: 1, dictee: 1, entendre: 1, verbes: 2 };
+  const questions = Object.entries(parType).flatMap(([type, n]) => choisir(EXERCICES[type].banque(), n, EXERCICES[type].cle).map((item) => ({ type, item })));
+  lancerSerie('Séance du jour', melange(questions), { refaire: seance });
+}
+
+// Une seule question, posée par un jeu. suite(juste) reprend la partie ; quitter() y revient sans répondre.
+function questionDeJeu(entete, suite, quitter) {
+  const types = ['choix', 'temps', 'traduire', 'conjugaison', 'verbes'].filter((t) => EXERCICES[t].banque().length);
+  const type = types[Math.floor(Math.random() * types.length)];
   const x = EXERCICES[type];
-  const file = items.map((item) => ({ item, reprise: false }));
+  const [item] = choisir(x.banque(), 1, x.cle);
+  let resultat = false;
+  const s = {
+    type,
+    reprise: false,
+    entete: () => entete,
+    valider(juste) { resultat = juste; noter(x.cle(item), juste); },
+    repecher() { resultat = true; noter(x.cle(item), true); },
+    avis: (...a) => montrerAvis(s, () => { silence(); suite(resultat); }, ...a),
+  };
+  x.poser(item, s);
+  $('[data-grille]').addEventListener('click', quitter);
+}
+
+function montrerAvis(serie, continuer, classe, texte, corps, equivalent = false) {
+  $('#avis').innerHTML = `<div class="avis ${classe}"><b class="titre">${texte}</b>${corps}${equivalent && !serie.reprise ? '<button class="lien" id="repecher">Ma réponse voulait dire la même chose</button>' : ''}</div><button class="bouton plein" id="suivant">Continuer</button>`;
+  $('#repecher')?.addEventListener('click', (e) => { serie.repecher(); e.target.replaceWith('Compté juste.'); });
+  $('#suivant').addEventListener('click', continuer);
+  $('#suivant').focus({ preventScroll: true });
+  $('#suivant').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// Ce que chaque exercice montre dans le bilan : la phrase juste et son explication.
+const RAPPEL = {
+  traduire: (x) => [x.en, x.fr],
+  comprendre: (x) => [x.en, x.fr],
+  choix: (x) => [phraseChoix(x), phraseChoix(x) ? x.pourquoi : `${x.question} ${x.reponse}`],
+  temps: (x) => [sansMarques(x.phrase), x.reponse],
+  conjugaison: (x) => [phraseConjugaison(x), x.pourquoi],
+  corriger: (x) => [x.justes[0], x.pourquoi],
+  ordre: (x) => [x.en, x.fr],
+  dictee: (x) => [x.en, x.temps ? x.temps.reponse : x.fr],
+  entendre: (x) => [x.en, `À ne pas confondre avec ${x.contraste}`],
+  verbes: (x) => [troisFormes(x), x.fr],
+  verbesTous: (x) => [troisFormes(x), x.fr],
+};
+
+function lancerSerie(titre, questions, { refaire }) {
+  const file = questions.map((q) => ({ ...q, reprise: false }));
   const rates = [];
   let i = 0;
   let justes = 0;
+  const cle = (q) => EXERCICES[q.type].cle(q.item);
 
-  const suivant = () => {
-    i++;
-    if (i < file.length) poser(); else bilan();
+  const serie = {
+    get type() { return file[i].type; },
+    get reprise() { return file[i].reprise; },
+    entete: () => `${retour('#/', 'Quitter')}
+      <div class="avance" role="progressbar" aria-valuemin="0" aria-valuemax="${file.length}" aria-valuenow="${i}" aria-label="Avancement"><i style="width:${(i / file.length) * 100}%"></i></div>
+      ${file[i].reprise ? '<p class="doux petit">On reprend une réponse ratée.</p>' : ''}`,
+    // Une question ratée revient une fois à la fin de la série.
+    valider(juste) {
+      const q = file[i];
+      if (q.reprise) return;
+      noter(cle(q), juste);
+      if (juste) justes++;
+      else { rates.push(q); file.push({ ...q, reprise: true }); }
+    },
+    // Permet de compter juste une réponse équivalente que l'app ne connaît pas.
+    repecher() {
+      const q = file[i];
+      if (q.reprise) return;
+      noter(cle(q), true);
+      justes++;
+      rates.splice(rates.indexOf(q), 1);
+      file.splice(file.findIndex((f) => f.reprise && f.item === q.item && f.type === q.type), 1);
+    },
+    avis: (...a) => montrerAvis(serie, suivant, ...a),
   };
 
-  // Note la réponse. Un item raté revient une fois à la fin de la série.
-  const valider = (juste) => {
-    const { item, reprise } = file[i];
-    if (reprise) return;
-    noter(x.cle(item), juste);
-    if (juste) justes++;
-    else { rates.push(item); file.push({ item, reprise: true }); }
-  };
-
-  // Permet de compter juste un synonyme que l'app ne connaît pas.
-  const repecher = () => {
-    const { item, reprise } = file[i];
-    if (reprise) return;
-    noter(x.cle(item), true);
-    justes++;
-    rates.splice(rates.indexOf(item), 1);
-    file.splice(file.findIndex((f) => f.reprise && f.item === item), 1);
-  };
-
-  const entete = () => `${retour('#/', 'Quitter')}
-    <div class="avance" role="progressbar" aria-valuemin="0" aria-valuemax="${file.length}" aria-valuenow="${i}" aria-label="Avancement"><i style="width:${(i / file.length) * 100}%"></i></div>
-    ${file[i].reprise ? '<p class="doux petit">On reprend une réponse ratée.</p>' : ''}`;
-
-  const montrerAvis = (classe, titre, corps) => {
-    const a = $('#avis');
-    a.innerHTML = `<div class="avis ${classe}"><b class="titre">${titre}</b>${corps}</div><button class="bouton plein" id="suivant">Continuer</button>`;
-    $('#suivant').addEventListener('click', suivant);
-    $('#suivant').focus({ preventScroll: true });
-    $('#suivant').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  };
-
-  function poser() {
-    const { item } = file[i];
-    if (type === 'temps') return poserTemps(item);
-    return poserEcrit(item);
-  }
-
-  function poserTemps(item) {
-    const connus = new Set(tous('temps').map((t) => t.reponse));
-    afficher(`${entete()}<p class="doux">À quel temps est le verbe souligné ?</p>
-      <p class="question" lang="en">${avecMarques(item.phrase, false)}</p>
-      <div class="pile choix">${TEMPS.filter((t) => connus.has(t)).map((t) => `<button class="bouton" data-temps="${t}">${t}</button>`).join('')}</div>
-      <div id="avis" aria-live="polite"></div>`);
-    racine.querySelectorAll('[data-temps]').forEach((b) => b.addEventListener('click', () => {
-      const juste = b.dataset.temps === item.reponse;
-      racine.querySelectorAll('[data-temps]').forEach((o) => {
-        o.disabled = true;
-        if (o.dataset.temps === item.reponse) o.classList.add('bon');
-      });
-      if (!juste) b.classList.add('mauvais');
-      $('.question').innerHTML = avecMarques(item.phrase, true);
-      valider(juste);
-      montrerAvis(juste ? 'juste' : 'faux', juste ? 'Juste' : `C'est le ${item.reponse}`, `<p>${h(item.pourquoi)}</p>${dire(sansMarques(item.phrase))}`);
-    }));
-  }
-
-  function poserEcrit(item) {
-    const conj = type === 'conjugaison';
-    const langue = type === 'comprendre' ? 'fr' : 'en';
-    const enonce = conj
-      ? `<p class="doux">Complète avec : <b lang="en">${h(item.verbe)}</b></p>
-         <p class="question" lang="en">${h(item.avant)} <span class="trou">&nbsp;</span> ${h(item.apres)}</p>`
-      : `<p class="doux">${langue === 'en' ? 'Comment dit-on en anglais ?' : 'Que veut dire ce mot ?'}</p>
-         ${langue === 'en' ? `<p class="question">${h(item.fr)}</p>` : `<div class="question">${dire(item.en)}</div>`}`;
-    afficher(`${entete()}${enonce}
-      <form id="reponse" class="pile" autocomplete="off">
-        <input class="champ" id="saisie" type="text" lang="${langue}" aria-label="Ta réponse" placeholder="Ta réponse" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done">
-        <button class="bouton plein" type="submit">Vérifier</button>
-        <button class="lien" type="button" id="passer">Je ne sais pas</button>
-      </form>
-      <div id="avis" aria-live="polite"></div>`);
-    const saisie = $('#saisie');
-    saisie.focus({ preventScroll: true });
-
-    const corriger = (texte) => {
-      const r = !texte ? { etat: 'faux' } : conj ? corrigerConjugaison(texte, item) : corrigerVocabulaire(texte, item, langue);
-      const juste = r.etat === 'juste';
-      const solution = conj ? item.reponses[0] : langue === 'en' ? item.en : item.fr;
-      const phrase = conj ? `${item.avant} ${solution} ${item.apres}`.trim().replace(/ \(.*\)$/, '').replace(/^./, (c) => c.toUpperCase()) : item.phrase;
-      saisie.disabled = true;
-      $('#reponse button[type=submit]').remove();
-      $('#passer').remove();
-      if (conj) $('.trou').textContent = solution;
-      valider(juste);
-      const titre = juste ? 'Juste' : r.etat === 'presque' ? "Presque, vérifie l'orthographe" : 'Pas encore';
-      montrerAvis(juste ? 'juste' : 'faux', titre, `
-        ${juste ? '' : `<p>Réponse : <b lang="${langue}">${h(solution)}</b></p>`}
-        ${r.conseil ? `<p>${h(r.conseil)}</p>` : conj ? `<p>${h(item.pourquoi)}</p>` : ''}
-        ${dire(phrase)}
-        ${!juste && !conj && texte && !file[i].reprise ? '<button class="lien" id="repecher">Ma réponse voulait dire la même chose</button>' : ''}`);
-      $('#repecher')?.addEventListener('click', (e) => { repecher(); e.target.replaceWith('Compté juste.'); });
-    };
-    $('#reponse').addEventListener('submit', (e) => {
-      e.preventDefault();
-      if (saisie.value.trim()) corriger(saisie.value);
-      else saisie.focus();
-    });
-    $('#passer').addEventListener('click', () => corriger(''));
-  }
+  const poser = () => EXERCICES[file[i].type].poser(file[i].item, serie);
+  const suivant = () => { silence(); i++; if (i < file.length) poser(); else bilan(); };
 
   function bilan() {
-    const texteDe = (it) => (type === 'temps' ? sansMarques(it.phrase) : type === 'conjugaison' ? `${it.avant} ${it.reponses[0]} ${it.apres}`.trim() : it.en);
-    const sousTexte = (it) => (type === 'temps' ? it.reponse : type === 'conjugaison' ? it.pourquoi : it.fr);
-    afficher(`${retour()}<h1>${x.titre}</h1>
-      <p class="score">${justes} / ${items.length}</p>
+    afficher(`${retour()}<h1>${h(titre)}</h1>
+      <p class="score">${justes} / ${questions.length}</p>
       <p>${rates.length ? 'Juste du premier coup. Ces points reviendront en priorité :' : 'Tout est juste du premier coup.'}</p>
-      ${rates.map((it) => `<div class="exemple">${dire(texteDe(it))}<p class="doux">${h(sousTexte(it))}</p></div>`).join('')}
+      ${rates.map((q) => { const [en, note] = RAPPEL[q.type](q.item); return `<div class="exemple">${en ? dire(en) : ''}<p class="doux">${h(note)}</p></div>`; }).join('')}
       <div class="pile espace">
         ${rates.length ? '<button class="bouton plein" id="erreurs">Refaire mes erreurs</button>' : ''}
-        <button class="bouton ${rates.length ? '' : 'plein'}" id="encore">Nouvelle série</button>
+        <button class="bouton ${rates.length ? '' : 'plein'}" id="encore">Recommencer</button>
+        <button class="bouton" data-aller="#/">Accueil</button>
       </div>`);
-    $('#erreurs')?.addEventListener('click', () => lancerSerie(type, rates));
-    $('#encore').addEventListener('click', () => exercice(type));
+    $('#erreurs')?.addEventListener('click', () => lancerSerie(titre, rates, { refaire }));
+    $('#encore').addEventListener('click', refaire);
   }
 
   poser();
 }
 
+// Boutons de choix : montre la bonne réponse et appelle suite(juste).
+function brancherChoix(zone, reponse, suite) {
+  const boutons = [...zone.querySelectorAll('[data-choix]')];
+  boutons.forEach((b) => b.addEventListener('click', () => {
+    const juste = b.dataset.choix === reponse;
+    boutons.forEach((o) => { o.disabled = true; if (o.dataset.choix === reponse) o.classList.add('bon'); });
+    if (!juste) b.classList.add('mauvais');
+    suite(juste);
+  }));
+}
+const boutonsChoix = (options, langue = '') => `<div class="pile choix">${options.map((o) => `<button class="bouton" data-choix="${h(o)}" ${langue ? `lang="${langue}"` : ''}>${h(o)}</button>`).join('')}</div>`;
+const tempsProposes = () => { const connus = new Set(tous('temps').map((t) => t.reponse)); return TEMPS.filter((t) => connus.has(t)); };
+
+function poserTemps(item, s) {
+  afficher(`${s.entete()}<p class="doux">À quel temps est le verbe souligné ?</p>
+    <p class="question" lang="en">${avecMarques(item.phrase, false)}</p>
+    ${boutonsChoix(tempsProposes())}<div id="avis" aria-live="polite"></div>`);
+  brancherChoix(racine, item.reponse, (juste) => {
+    $('.question').innerHTML = avecMarques(item.phrase, true);
+    s.valider(juste);
+    s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : `C'est le ${item.reponse}`, `<p>${h(item.pourquoi)}</p>${dire(sansMarques(item.phrase))}`);
+  });
+}
+
+function poserChoix(item, s) {
+  const phrase = phraseChoix(item);
+  afficher(`${s.entete()}<p class="question ${phrase || item.question.length < 60 ? '' : 'courte'}">${h(item.question).replace('___', '<span class="trou">&nbsp;</span>')}</p>
+    ${boutonsChoix(melange(item.options))}<div id="avis" aria-live="polite"></div>`);
+  brancherChoix(racine, item.reponse, (juste) => {
+    if (phrase) $('.trou').textContent = item.reponse;
+    s.valider(juste);
+    s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : 'Pas encore', `<p>${h(item.pourquoi)}</p>${phrase ? dire(phrase) : ''}`);
+  });
+}
+
+function poserEntendre(item, s) {
+  afficher(`${s.entete()}<p class="doux">Écoute, puis choisis le mot entendu.</p>
+    <button class="bouton plein" id="ecouter">Écouter</button>
+    <div class="espace">${boutonsChoix(melange([item.en, item.contraste]), 'en')}</div><div id="avis" aria-live="polite"></div>`);
+  $('#ecouter').addEventListener('click', () => lire(item.en));
+  lire(item.en);
+  brancherChoix(racine, item.en, (juste) => {
+    s.valider(juste);
+    s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : `C'était « ${h(item.en)} »`, `<p>Compare les deux :</p>${dire(item.en)}${dire(item.contraste)}`);
+  });
+}
+
+function poserOrdre(item, s) {
+  // Sans majuscule ni point final, qui donneraient la place du premier et du dernier mot.
+  const mots = item.en.replace(/[.?!]$/, '').split(' ').map((m, n) => (n === 0 && !/^I($|')/.test(m) ? m.toLowerCase() : m));
+  let ordre = mots.map((_, n) => n);
+  do ordre = melange(ordre); while (mots.length > 2 && ordre.every((n, k) => n === k));
+  const choisis = [];
+  afficher(`${s.entete()}<p class="doux">Construis la phrase en anglais.</p><p class="question courte">${h(item.fr)}</p>
+    <div class="phrase-ordre" id="phrase" aria-label="Ta phrase" aria-live="polite"></div><div class="mots" id="mots"></div>
+    <div class="pile espace" id="actions"><button class="bouton plein" id="verifier" disabled>Vérifier</button></div><div id="avis" aria-live="polite"></div>`);
+  const maj = () => {
+    $('#phrase').innerHTML = choisis.map((n, k) => `<button class="mot-tuile" data-retirer="${k}" lang="en">${h(mots[n])}</button>`).join('');
+    $('#mots').innerHTML = ordre.map((n) => `<button class="mot-tuile" data-ajouter="${n}" lang="en" ${choisis.includes(n) ? 'disabled' : ''}>${h(mots[n])}</button>`).join('');
+    $('#verifier').disabled = choisis.length < mots.length;
+  };
+  const surClic = (e) => {
+    const b = e.target.closest('[data-ajouter], [data-retirer]');
+    if (!b) return;
+    if (b.dataset.ajouter) choisis.push(Number(b.dataset.ajouter));
+    else choisis.splice(Number(b.dataset.retirer), 1);
+    maj();
+  };
+  $('#phrase').addEventListener('click', surClic);
+  $('#mots').addEventListener('click', surClic);
+  $('#verifier').addEventListener('click', () => {
+    const juste = corrigerPhrase(choisis.map((n) => mots[n]).join(' '), [item.en, ...(item.autres || [])]).etat === 'juste';
+    $('#phrase').querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    $('#mots').remove();
+    $('#actions').remove();
+    s.valider(juste);
+    s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : "Pas tout à fait dans l'ordre", `${juste ? '' : '<p>La phrase attendue :</p>'}${dire(item.en)}`, !juste);
+  });
+  maj();
+}
+
+const CHAMP = (id, langue, libelle) => `<input class="champ" id="${id}" type="text" lang="${langue}" aria-label="${libelle}" placeholder="${libelle}" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done">`;
+
+function poserVerbe(item, s) {
+  afficher(`${s.entete()}<p class="doux">${h(item.fr)}</p><p class="question" lang="en">${h(item.base)}</p>
+    <form id="reponse" class="pile" autocomplete="off">${CHAMP('passe', 'en', item.base === 'be' ? 'Prétérit (was / were)' : 'Prétérit, 2e colonne')}${CHAMP('participe', 'en', 'Participe passé, 3e colonne')}
+      <button class="bouton plein" type="submit">Vérifier</button><button class="lien" type="button" id="passer">Je ne sais pas</button></form>
+    <div id="avis" aria-live="polite"></div>`);
+  $('#passe').focus({ preventScroll: true });
+  const corriger = () => {
+    const a = corrigerForme($('#passe').value, item.passe);
+    const b = corrigerForme($('#participe').value, item.participe);
+    racine.querySelectorAll('.champ').forEach((c, n) => { c.disabled = true; c.classList.add((n ? b : a) ? 'bon' : 'mauvais'); });
+    $('#reponse button[type=submit]').remove();
+    $('#passer').remove();
+    const f = familles.find((x) => x.verbes.includes(item));
+    s.valider(a && b);
+    s.avis(a && b ? 'juste' : 'faux', a && b ? 'Juste' : a ? 'Le participe est à revoir' : b ? 'Le prétérit est à revoir' : 'Pas encore', `${dire(troisFormes(item))}<p>Famille : ${h(f.titre)}</p>`);
+  };
+  $('#reponse').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const vide = [...racine.querySelectorAll('.champ')].find((c) => !c.value.trim());
+    if (vide) vide.focus(); else corriger();
+  });
+  $('#passer').addEventListener('click', corriger);
+}
+
+// Vocabulaire, conjugaison, phrase à corriger et dictée : une seule réponse à écrire.
+function poserEcrit(item, s) {
+  const type = s.type;
+  const langue = type === 'comprendre' ? 'fr' : 'en';
+  const trouExemple = type === 'traduire' && item.phrase.toLowerCase().includes(item.en.toLowerCase())
+    ? h(item.phrase).replace(new RegExp(item.en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '<span class="trou">&nbsp;</span>') : '';
+  const enonce = {
+    traduire: () => `<p class="doux">Comment dit-on en anglais ?</p><p class="question">${h(item.fr)}</p>${trouExemple ? `<p class="doux" lang="en">${trouExemple}</p>` : ''}`,
+    comprendre: () => `<p class="doux">Que veut dire ce mot ?</p><div class="question">${dire(item.en)}</div>`,
+    conjugaison: () => `<p class="doux">Complète avec : <b lang="en">${h(item.verbe)}</b></p><p class="question" lang="en">${h(item.avant)} <span class="trou">&nbsp;</span> ${h(item.apres)}</p>`,
+    corriger: () => `<p class="doux">Il y a une erreur. Réécris la phrase correctement.</p><p class="question" lang="en">${h(item.faux)}</p>`,
+    dictee: () => `<p class="doux">Écoute et écris la phrase.</p><div class="rangee" style="margin-bottom:18px"><button class="bouton plein" id="ecouter">Écouter</button><button class="bouton" id="lentement">Lentement</button></div>`,
+  }[type]();
+  afficher(`${s.entete()}${enonce}
+    <form id="reponse" class="pile" autocomplete="off">${CHAMP('saisie', langue, 'Ta réponse')}
+      <button class="bouton plein" type="submit">Vérifier</button><button class="lien" type="button" id="passer">Je ne sais pas</button></form>
+    <div id="avis" aria-live="polite"></div>`);
+  const saisie = $('#saisie');
+  if (type === 'corriger') saisie.value = item.faux;
+  if (type === 'dictee') {
+    $('#ecouter').addEventListener('click', () => lire(item.en));
+    $('#lentement').addEventListener('click', () => lire(item.en, 0.7));
+    lire(item.en);
+  }
+  saisie.focus({ preventScroll: true });
+
+  const corriger = (texte) => {
+    const r = !texte ? { etat: 'faux' } : {
+      traduire: () => corrigerVocabulaire(texte, item, 'en'),
+      comprendre: () => corrigerVocabulaire(texte, item, 'fr'),
+      conjugaison: () => corrigerConjugaison(texte, item),
+      corriger: () => corrigerPhrase(texte, item.justes),
+      dictee: () => corrigerDictee(texte, item.en),
+    }[type]();
+    const juste = r.etat === 'juste';
+    const solution = { traduire: item.en, comprendre: item.fr, conjugaison: item.reponses?.[0], corriger: item.justes?.[0], dictee: item.en }[type];
+    const phrase = { conjugaison: () => phraseConjugaison(item), corriger: () => item.justes[0], dictee: () => item.en }[type]?.() ?? item.phrase;
+    saisie.disabled = true;
+    $('#reponse button[type=submit]').remove();
+    $('#passer').remove();
+    if (type === 'conjugaison') $('.trou').textContent = solution;
+    s.valider(juste);
+    const explication = r.conseil || (type === 'conjugaison' || type === 'corriger' ? item.pourquoi : '');
+    const oublis = r.mots ? `<p class="compris" lang="en">${motsColores(r.mots)}</p>` : '';
+    const montrerSolution = !juste && !oublis && type !== 'corriger' && type !== 'dictee';
+    s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : r.etat === 'presque' ? "Presque, vérifie l'orthographe" : 'Pas encore', `
+      ${montrerSolution ? `<p>Réponse : <b lang="${langue}">${h(solution)}</b></p>` : ''}
+      ${explication ? `<p>${h(explication)}</p>` : ''}${oublis}
+      ${dire(phrase)}
+      ${type === 'dictee' && item.temps ? `<div id="quel-temps"><p>Et à quel temps est cette phrase ?</p>${boutonsChoix(tempsProposes())}</div>` : ''}
+      ${type === 'dictee' && item.fr ? `<p>${h(item.fr)}</p>` : ''}`,
+    !juste && !!texte && ['traduire', 'comprendre', 'corriger'].includes(type));
+    if ($('#quel-temps')) brancherChoix($('#quel-temps'), item.temps.reponse, () => $('#quel-temps').insertAdjacentHTML('beforeend', `<p style="margin-top:10px">${h(item.temps.pourquoi)}</p>`));
+  };
+  $('#reponse').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (saisie.value.trim()) corriger(saisie.value);
+    else saisie.focus();
+  });
+  $('#passer').addEventListener('click', () => corriger(''));
+}
+
+const motsColores = (mots) => mots.map((m) => `<span class="${m.ok ? '' : 'non'}">${m.mot === 'i' ? 'I' : h(m.mot)}</span>`).join(' ');
+
 /* ---------- Parler ---------- */
 function parler(idLecon, idGroupe) {
-  const g = lecons.find((x) => x.id === idLecon)?.parler.find((x) => x.id === idGroupe);
+  const l = lecons.find((x) => x.id === idLecon);
+  const g = l?.parler.find((x) => x.id === idGroupe);
+  const origine = portee === 'tout' ? `#/lecon/${idLecon}/parler` : '#/';
   if (!g) return accueil();
   let i = 0;
   let enPhrase = false;
@@ -248,7 +472,7 @@ function parler(idLecon, idGroupe) {
   const montrer = () => {
     const it = g.items[i];
     const texte = enPhrase && it.phrase ? it.phrase : it.en;
-    afficher(`${retour()}
+    afficher(`${portee === 'tout' ? retour(origine, h(l.titre)) : retour()}
       <p class="doux">${h(g.titre)}, ${i + 1} sur ${g.items.length}</p>
       <p class="petit">${h(g.conseil)}</p>
       ${it.phrase ? `<div class="bascule"><button data-mode="mot" aria-pressed="${!enPhrase}">Le mot</button><button data-mode="phrase" aria-pressed="${enPhrase}">La phrase</button></div>` : ''}
@@ -272,10 +496,10 @@ function parler(idLecon, idGroupe) {
       </div>`);
     racine.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { enPhrase = b.dataset.mode === 'phrase'; montrer(); }));
     $('#normal').addEventListener('click', () => lire(texte));
-    $('#lent').addEventListener('click', () => lire(texte, 0.6));
-    $('#deux')?.addEventListener('click', () => lire(`${it.en}. ${it.contraste}.`, 0.8));
+    $('#lent').addEventListener('click', () => lire(texte, 0.7));
+    $('#deux')?.addEventListener('click', () => lireSuite([it.en, it.contraste]));
     $('#avant').addEventListener('click', () => { i--; montrer(); });
-    $('#apres').addEventListener('click', () => { if (i === g.items.length - 1) location.hash = '#/'; else { i++; montrer(); } });
+    $('#apres').addEventListener('click', () => { if (i === g.items.length - 1) location.hash = origine; else { i++; montrer(); } });
     brancherMicro(texte, it.contraste && !enPhrase ? it.contraste : null);
   };
   montrer();
@@ -312,7 +536,7 @@ function brancherMicro(texte, contraste, journal = () => {}) {
       const confondu = contraste && comparerParole(contraste, entendu).complet;
       html = `<div class="avis ${complet ? 'juste' : 'faux'}">
         <b class="titre">${complet ? "L'iPhone t'a comprise" : confondu ? `L'iPhone a compris « ${h(contraste)} »` : "Tout n'a pas été compris"}</b>
-        ${mots.length > 1 ? `<p class="compris" lang="en">${mots.map((m) => `<span class="${m.ok ? '' : 'non'}">${m.mot === 'i' ? 'I' : h(m.mot)}</span>`).join(' ')}</p>` : ''}
+        ${mots.length > 1 ? `<p class="compris" lang="en">${motsColores(mots)}</p>` : ''}
         ${complet ? '' : `<p>Entendu : « <span lang="en">${h(entendu)}</span> »</p>`}
         <p class="petit">${complet ? 'Le mot est reconnaissable. Enregistre-toi pour comparer le son avec le modèle.' : 'Réécoute lentement, puis réessaie.'}</p></div>`;
     } catch (e) {
@@ -383,6 +607,7 @@ function testMicro() {
     r.textContent = [
       `Ouverte depuis l'écran d'accueil : ${oui(window.matchMedia('(display-mode: standalone)').matches || navigator.standalone)}`,
       `Adresse sécurisée : ${oui(window.isSecureContext)}`,
+      `Voix intégrée : ${etatSons()}`,
       `Voix britanniques : ${voixBritanniques().map((v) => v.name).join(', ') || 'aucune'}`,
       `Reconnaissance vocale présente : ${oui(capacites.reconnaissance)}`,
       `Micro présent : ${oui(capacites.micro)}`,
@@ -406,7 +631,12 @@ function testMicro() {
 function router() {
   const [page, a, b] = location.hash.replace(/^#\/?/, '').split('/');
   if (page === 'fiche') fiche(a, b);
+  else if (page === 'lecon') sommaire(a, b);
   else if (page === 'exercice') exercice(a);
+  else if (page === 'seance') seance();
+  else if (page === 'verbes') listeVerbes();
+  else if (jeux && ['logimage', 'puzzle', 'enquete'].includes(page)) jeux[page](a);
+  else if (page === 'comprendre') comprendreTexte(a, b);
   else if (page === 'parler') parler(a, b);
   else if (page === 'micro') testMicro();
   else accueil();
@@ -449,16 +679,33 @@ async function deverrouiller(coffre) {
   });
 }
 
+// Après une mise à jour, retire du téléphone les paquets de sons remplacés.
+async function oublierSons(gardes) {
+  if (!window.caches) return;
+  for (const nom of await caches.keys()) {
+    if (!nom.startsWith('anglais-')) continue;
+    const c = await caches.open(nom);
+    for (const q of await c.keys()) if (/\/sons-/.test(q.url) && !gardes.some((g) => q.url.endsWith(g))) await c.delete(q);
+  }
+}
+
 async function demarrer() {
   const chiffre = document.querySelector('meta[name="contenu"]').content === 'chiffre';
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
   try {
     const json = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.json(); };
-    if (chiffre) lecons = await deverrouiller(await json('data/contenu.json'));
-    else {
+    const tampon = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.arrayBuffer(); };
+    let sons;
+    let contenuJeux;
+    if (chiffre) {
+      ({ lecons, familles, jeux: contenuJeux, sons } = await deverrouiller(await json('data/programme.json')));
+      chargerSons(sons, async (p) => ouvrirPaquet(await tampon('data/' + p), sons.cle)).then(() => oublierSons(sons.paquets));
+    } else {
       const index = await json('data/lecons.json');
-      lecons = await Promise.all(index.map((l) => json('data/' + l.fichier)));
+      [lecons, familles, contenuJeux, sons] = await Promise.all([Promise.all(index.map((l) => json('data/' + l.fichier))), json('data/verbes.json'), json('data/jeux.json'), json('data/sons.json').catch(() => null)]);
+      if (sons) chargerSons(sons, (p) => tampon('data/' + p));
     }
+    if (contenuJeux) jeux = creerJeux({ $, h, dire, afficher, retour, entree, jeux: contenuJeux, question: questionDeJeu, vocabulaire: () => tous('vocabulaire'), verbes: tousVerbes });
   } catch {
     racine.innerHTML = '<h1>Anglais</h1><p class="espace">Le contenu n’a pas pu être chargé. Vérifie la connexion, puis rouvre l’application.</p>';
     return;

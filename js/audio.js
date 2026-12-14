@@ -25,18 +25,66 @@ if (synthese) {
   synthese.addEventListener?.('voiceschanged', () => {});
 }
 
-export function lire(texte, vitesse = 0.95) {
-  if (!synthese) return;
+function lireSynthese(texte, vitesse, fin) {
+  if (!synthese) return fin?.();
   synthese.cancel();
   const e = new SpeechSynthesisUtterance(texte);
   const v = meilleureVoix();
   if (v) e.voice = v;
   e.lang = 'en-GB';
-  e.rate = vitesse;
+  e.rate = vitesse * 0.95;
+  e.onend = () => fin?.();
   synthese.speak(e);
 }
 
+/* Voix intégrée : sons préparés d'avance, réunis en paquets. Sans eux, on garde la voix du téléphone. */
+const lecteur = new Audio();
+let index = {}; // texte -> [paquet, début, longueur]
+let noms = [];
+const paquets = new Map();
+let adresse = null;
+let tour = 0; // change à chaque lecture : une suite interrompue ne reprend pas
+
+export async function chargerSons(sons, lirePaquet) {
+  index = sons.index;
+  noms = sons.paquets;
+  for (const [i, nom] of noms.entries()) {
+    try { paquets.set(i, await lirePaquet(nom)); } catch { /* ce paquet restera lu par le téléphone */ }
+  }
+}
+export const etatSons = () => (noms.length ? `${paquets.size} paquets sur ${noms.length}` : 'absente');
+
+function jouer(texte, vitesse, fin) {
+  const s = index[texte];
+  if (!s || !paquets.has(s[0])) return lireSynthese(texte, vitesse, fin);
+  if (adresse) URL.revokeObjectURL(adresse);
+  adresse = URL.createObjectURL(new Blob([paquets.get(s[0]).slice(s[1], s[1] + s[2])], { type: 'audio/mpeg' }));
+  lecteur.src = adresse;
+  lecteur.defaultPlaybackRate = vitesse;
+  lecteur.playbackRate = vitesse;
+  lecteur.onended = () => fin?.();
+  lecteur.play().catch(() => { /* lecture refusée sans geste : le bouton Écouter reste disponible */ });
+}
+
+export function lire(texte, vitesse = 1) {
+  silence();
+  jouer(texte, vitesse);
+}
+
+export function lireSuite(textes) {
+  silence();
+  const monTour = tour;
+  const suite = (i) => {
+    if (i >= textes.length || monTour !== tour) return;
+    jouer(textes[i], 1, () => setTimeout(() => suite(i + 1), 350));
+  };
+  suite(0);
+}
+
 export function silence() {
+  tour++;
+  lecteur.onended = null;
+  lecteur.pause();
   synthese?.cancel();
 }
 

@@ -29,7 +29,7 @@ export function formesLongues(s) {
 
 // Si l'élève a réécrit le sujet déjà affiché avant le trou, on l'enlève.
 function sansSujet(formes, avant) {
-  const mots = normaliser(avant).split(' ').filter(Boolean);
+  const mots = formesLongues(avant)[0].split(' ').filter(Boolean);
   const out = [...formes];
   for (const f of formes) {
     for (let i = 0; i < mots.length; i++) {
@@ -80,19 +80,43 @@ export function corrigerVocabulaire(saisie, item, langue) {
   return { etat: presque ? 'presque' : 'faux' };
 }
 
-const NOMBRES = { 2: 'two', 3: 'three', 13: 'thirteen', 30: 'thirty' };
-
-function motsParles(s) {
-  return formesLongues(s)[0]
-    .split(' ')
-    .map((m) => NOMBRES[m] || m)
-    .filter(Boolean);
+// Phrase entière : l'ordre et tous les mots comptent, pas la ponctuation ni les contractions.
+export function corrigerPhrase(saisie, justes) {
+  const s = formesLongues(saisie);
+  return { etat: justes.some((j) => formesLongues(j).some((x) => s.includes(x))) ? 'juste' : 'faux' };
 }
+
+export function corrigerDictee(saisie, attendu) {
+  const { mots, complet } = comparerParole(attendu, saisie);
+  return complet ? { etat: 'juste' } : { etat: 'faux', mots };
+}
+
+// Forme de verbe irrégulier. « was / were » : les deux sont attendues, dans n'importe quel ordre.
+export function corrigerForme(saisie, formes) {
+  const cle = (x) => normaliser(x.replace(/\//g, ' ')).replace(/\b(and|et|ou|or)\b/g, ' ').split(' ').filter(Boolean).sort().join(' ');
+  return formes.some((f) => cle(f) === cle(saisie));
+}
+
+const UNITES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const DIZAINES = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+// Le téléphone écrit souvent « 13 » quand on dit thirteen.
+const enLettres = (m) => {
+  if (!/^\d{1,2}$/.test(m)) return m;
+  const n = Number(m);
+  return n < 20 ? UNITES[n] : n % 10 ? `${DIZAINES[Math.floor(n / 10)]} ${UNITES[n % 10]}` : DIZAINES[n / 10];
+};
+
+const motsParles = (forme) => forme.split(' ').flatMap((m) => enLettres(m).split(' ')).filter(Boolean);
 
 // Compare la phrase attendue à ce que le téléphone a compris, mot à mot et dans l'ordre.
 export function comparerParole(attendu, entendu) {
-  const a = motsParles(attendu);
-  const b = motsParles(entendu);
+  // « 's » a plusieurs lectures : on garde la comparaison la plus favorable.
+  const essais = formesLongues(attendu).flatMap((a) => formesLongues(entendu).map((b) => comparerMots(motsParles(a), motsParles(b))));
+  const manques = (e) => e.mots.filter((m) => !m.ok).length;
+  return essais.find((e) => e.complet) || essais.sort((x, y) => manques(x) - manques(y))[0];
+}
+
+function comparerMots(a, b) {
   const t = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) {
     for (let j = b.length - 1; j >= 0; j--) {
