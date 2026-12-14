@@ -1,9 +1,9 @@
 import { corrigerConjugaison, corrigerVocabulaire, corrigerPhrase, corrigerDictee, corrigerForme, comparerParole } from './correction.js';
-import { sansMarques, phraseConjugaison, phraseChoix, troisFormes } from './textes.js';
+import { sansMarques, phraseConjugaison, phraseChoix, troisFormes, estDictable } from './textes.js';
 import { creerJeux } from './jeux.js';
 import { noter, choisir, acquis } from './progression.js';
 import { ouvrir, ouvrirPaquet } from './coffre.js';
-import { capacites, lire, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
+import { capacites, lire, lireLentement, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
 
 const racine = document.getElementById('app');
 const LONGUEUR = 10;
@@ -60,7 +60,7 @@ function dictees() {
   return [
     ...tous('temps').map((t) => ({ id: t.id, en: sansMarques(t.phrase), temps: t })),
     ...tous('ordre').map((o) => ({ id: o.id, en: o.en, fr: o.fr })),
-  ].filter((d) => !/\d/.test(d.en)); // les chiffres s'écrivent de trop de façons
+  ].filter((d) => estDictable(d.en));
 }
 function paires() {
   const vus = new Set();
@@ -417,7 +417,7 @@ function poserEcrit(item, s) {
   if (type === 'corriger') saisie.value = item.faux;
   if (type === 'dictee') {
     $('#ecouter').addEventListener('click', () => lire(item.en));
-    $('#lentement').addEventListener('click', () => lire(item.en, 0.7));
+    $('#lentement').addEventListener('click', () => lireLentement(item.en));
     lire(item.en);
   }
   saisie.focus({ preventScroll: true });
@@ -496,7 +496,7 @@ function parler(idLecon, idGroupe) {
       </div>`);
     racine.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { enPhrase = b.dataset.mode === 'phrase'; montrer(); }));
     $('#normal').addEventListener('click', () => lire(texte));
-    $('#lent').addEventListener('click', () => lire(texte, 0.7));
+    $('#lent').addEventListener('click', () => lireLentement(texte));
     $('#deux')?.addEventListener('click', () => lireSuite([it.en, it.contraste]));
     $('#avant').addEventListener('click', () => { i--; montrer(); });
     $('#apres').addEventListener('click', () => { if (i === g.items.length - 1) location.hash = origine; else { i++; montrer(); } });
@@ -691,10 +691,11 @@ async function oublierSons(gardes) {
 
 async function demarrer() {
   const chiffre = document.querySelector('meta[name="contenu"]').content === 'chiffre';
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // La copie hors connexion ne sert qu'en ligne : sur l'ordinateur, elle ressortirait d'anciens sons.
+  if (chiffre && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
   try {
-    const json = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.json(); };
-    const tampon = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.arrayBuffer(); };
+    const json = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return r.json(); };
+    const tampon = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return r.arrayBuffer(); };
     let sons;
     let contenuJeux;
     if (chiffre) {

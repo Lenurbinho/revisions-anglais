@@ -40,6 +40,7 @@ function lireSynthese(texte, vitesse, fin) {
 /* Voix intégrée : sons préparés d'avance, réunis en paquets. Sans eux, on garde la voix du téléphone. */
 const lecteur = new Audio();
 let index = {}; // texte -> [paquet, début, longueur]
+let lents = {}; // même chose, lu lentement
 let noms = [];
 const paquets = new Map();
 let adresse = null;
@@ -47,6 +48,7 @@ let tour = 0; // change à chaque lecture : une suite interrompue ne reprend pas
 
 export async function chargerSons(sons, lirePaquet) {
   index = sons.index;
+  lents = sons.lents || {};
   noms = sons.paquets;
   for (const [i, nom] of noms.entries()) {
     try { paquets.set(i, await lirePaquet(nom)); } catch { /* ce paquet restera lu par le téléphone */ }
@@ -54,21 +56,25 @@ export async function chargerSons(sons, lirePaquet) {
 }
 export const etatSons = () => (noms.length ? `${paquets.size} paquets sur ${noms.length}` : 'absente');
 
-function jouer(texte, vitesse, fin) {
-  const s = index[texte];
-  if (!s || !paquets.has(s[0])) return lireSynthese(texte, vitesse, fin);
+function jouer(texte, fin, liste = index) {
+  const s = liste[texte];
+  if (!s || !paquets.has(s[0])) return lireSynthese(texte, liste === lents ? 0.5 : 1, fin);
   if (adresse) URL.revokeObjectURL(adresse);
   adresse = URL.createObjectURL(new Blob([paquets.get(s[0]).slice(s[1], s[1] + s[2])], { type: 'audio/mpeg' }));
   lecteur.src = adresse;
-  lecteur.defaultPlaybackRate = vitesse;
-  lecteur.playbackRate = vitesse;
   lecteur.onended = () => fin?.();
   lecteur.play().catch(() => { /* lecture refusée sans geste : le bouton Écouter reste disponible */ });
 }
 
-export function lire(texte, vitesse = 1) {
+export function lire(texte) {
   silence();
-  jouer(texte, vitesse);
+  jouer(texte);
+}
+
+// De vrais enregistrements lents : ralentir un son normal le fait grésiller.
+export function lireLentement(texte) {
+  silence();
+  jouer(texte, null, lents);
 }
 
 export function lireSuite(textes) {
@@ -76,7 +82,7 @@ export function lireSuite(textes) {
   const monTour = tour;
   const suite = (i) => {
     if (i >= textes.length || monTour !== tour) return;
-    jouer(textes[i], 1, () => setTimeout(() => suite(i + 1), 350));
+    jouer(textes[i], () => setTimeout(() => suite(i + 1), 350));
   };
   suite(0);
 }

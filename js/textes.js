@@ -42,3 +42,10 @@ export const textesJeux = (j) => [...new Set([
   ...j.enquetes.flatMap((e) => e.indices.map((i) => i.en)),
   ...j.puzzles.map((p) => p.en),
 ])];
+
+// Textes qui ont un bouton « Lentement » : dictées et « Parler ».
+export const estDictable = (en) => !/\d/.test(en); // les chiffres s'écrivent de trop de façons
+export const textesLents = (l) => [...new Set([
+  ...[...(l.temps || []).map((x) => sansMarques(x.phrase)), ...(l.ordre || []).map((x) => x.en)].filter(estDictable),
+  ...l.parler.flatMap((g) => g.items.flatMap((x) => [x.en, x.phrase])),
+].filter(Boolean))];

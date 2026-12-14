@@ -28,7 +28,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const c = await caches.open(CACHE);
     // Un paquet de sons ne change jamais sous le même nom : inutile de le retélécharger.
-    if (/\/data\/sons-.*\.bin$/.test(e.request.url)) {
+    if (/\/data\/sons-[0-9a-f]{16}\.bin$/.test(e.request.url)) {
       const copie = await c.match(e.request);
       if (copie) return copie;
     }
