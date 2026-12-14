@@ -1,0 +1,37 @@
+// Réseau d'abord, copie locale si pas de connexion : l'app reste à jour et marche hors ligne.
+const CACHE = 'anglais-v1';
+const BASE = [
+  './', 'index.html', 'app.css', 'manifest.webmanifest',
+  'js/app.js', 'js/audio.js', 'js/correction.js', 'js/progression.js', 'js/coffre.js',
+  'icons/icone-180.png', 'icons/icone-192.png',
+];
+const DONNEES = ['data/contenu.json']; // rempli par outils/publier.mjs
+
+self.addEventListener('install', (e) => {
+  e.waitUntil((async () => {
+    const c = await caches.open(CACHE);
+    await c.addAll([...BASE, ...DONNEES]);
+    self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    for (const k of await caches.keys()) if (k.startsWith('anglais-') && k !== CACHE) await caches.delete(k);
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith((async () => {
+    const c = await caches.open(CACHE);
+    try {
+      const r = await fetch(e.request);
+      if (r.ok) c.put(e.request, r.clone());
+      return r;
+    } catch {
+      return (await c.match(e.request, { ignoreSearch: true })) || Response.error();
+    }
+  })());
+});

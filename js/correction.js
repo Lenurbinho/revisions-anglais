@@ -1,0 +1,111 @@
+// Correction des réponses. Aucune dépendance à l'écran : testé par outils/verifier.mjs.
+
+const sansAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+export function normaliser(s) {
+  return s
+    .toLowerCase()
+    .replace(/[’‘`´]/g, "'")
+    .replace(/œ/g, 'oe')
+    .replace(/[.,;:!?"«»()…]/g, ' ')
+    .replace(/[-–—]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// « I'm » et « I am » doivent donner le même résultat. « 's » peut valoir is ou has.
+export function formesLongues(s) {
+  const t = normaliser(s)
+    .replace(/\bcannot\b|\bcan't\b/g, 'can not')
+    .replace(/\bwon't\b/g, 'will not')
+    .replace(/n't\b/g, ' not')
+    .replace(/'m\b/g, ' am')
+    .replace(/'re\b/g, ' are')
+    .replace(/'ve\b/g, ' have')
+    .replace(/'ll\b/g, ' will');
+  const variantes = /'s\b/.test(t) ? [t.replace(/'s\b/g, ' is'), t.replace(/'s\b/g, ' has'), t] : [t];
+  return variantes.map((v) => v.replace(/\s+/g, ' ').trim());
+}
+
+// Si l'élève a réécrit le sujet déjà affiché avant le trou, on l'enlève.
+function sansSujet(formes, avant) {
+  const mots = normaliser(avant).split(' ').filter(Boolean);
+  const out = [...formes];
+  for (const f of formes) {
+    for (let i = 0; i < mots.length; i++) {
+      const debut = mots.slice(i).join(' ') + ' ';
+      if (f.startsWith(debut)) out.push(f.slice(debut.length));
+    }
+  }
+  return out;
+}
+
+export function corrigerConjugaison(saisie, item) {
+  const formes = sansSujet(formesLongues(saisie), item.avant);
+  const contient = (liste) => liste.some((r) => formesLongues(r).some((x) => formes.includes(x)));
+  if (contient([...item.reponses, ...(item.autres || [])])) return { etat: 'juste' };
+  for (const [piege, conseil] of Object.entries(item.pieges || {})) {
+    if (contient([piege])) return { etat: 'faux', conseil };
+  }
+  return { etat: 'faux' };
+}
+
+function cleVocabulaire(s, langue) {
+  let t = normaliser(s);
+  if (langue === 'fr') t = sansAccents(t).replace(/^(le |la |les |un |une |des |du |l')/, '');
+  else t = t.replace(/^(to |the |an |a )/, '');
+  return t;
+}
+
+export function distance(a, b) {
+  let ligne = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const suivante = [i];
+    for (let j = 1; j <= b.length; j++) {
+      suivante[j] = Math.min(ligne[j] + 1, suivante[j - 1] + 1, ligne[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    ligne = suivante;
+  }
+  return ligne[b.length];
+}
+
+// langue = langue de la réponse attendue
+export function corrigerVocabulaire(saisie, item, langue) {
+  const attendues = langue === 'en' ? [item.en, ...(item.autresEn || [])] : [item.fr, ...(item.autresFr || [])];
+  const s = cleVocabulaire(saisie, langue);
+  if (!s) return { etat: 'faux' };
+  const cles = attendues.map((a) => cleVocabulaire(a, langue));
+  if (cles.includes(s)) return { etat: 'juste' };
+  const presque = cles.some((c) => distance(s, c) <= (c.length >= 9 ? 2 : c.length >= 5 ? 1 : 0));
+  return { etat: presque ? 'presque' : 'faux' };
+}
+
+const NOMBRES = { 2: 'two', 3: 'three', 13: 'thirteen', 30: 'thirty' };
+
+function motsParles(s) {
+  return formesLongues(s)[0]
+    .split(' ')
+    .map((m) => NOMBRES[m] || m)
+    .filter(Boolean);
+}
+
+// Compare la phrase attendue à ce que le téléphone a compris, mot à mot et dans l'ordre.
+export function comparerParole(attendu, entendu) {
+  const a = motsParles(attendu);
+  const b = motsParles(entendu);
+  const t = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    }
+  }
+  const mots = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length) {
+    if (j < b.length && a[i] === b[j]) { mots.push({ mot: a[i], ok: true }); i++; j++; }
+    else if (j < b.length && t[i][j + 1] >= t[i + 1][j]) j++;
+    else { mots.push({ mot: a[i], ok: false }); i++; }
+  }
+  return { mots, complet: mots.every((m) => m.ok) && a.length === b.length };
+}
