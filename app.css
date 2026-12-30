@@ -178,6 +178,7 @@ audio { width: 100%; margin-top: 10px; }
 .points li::marker { color: var(--rouge); }
 blockquote { margin: 14px 0; padding: 14px 16px 4px; border-radius: var(--rayon); background: var(--fond-gris); }
 textarea.champ { font-family: inherit; font-size: 18px; min-height: 220px; line-height: 1.45; resize: vertical; }
+textarea.champ.courte { min-height: 110px; }
 .avis > h3:first-child { margin-top: 0; }
 .redige { white-space: pre-wrap; }
 .cases label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--ligne); }

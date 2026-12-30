@@ -6,7 +6,7 @@ import { consigner, repecherDernier, compterTemps, lireHistorique, lireTemps, ca
 import { creerAteliers } from './ateliers.js';
 import { lireSauvegarde, sauvegarder, restaurer, derniereSauvegarde, questionsVues } from './sauvegarde.js';
 import { ouvrir, ouvrirPaquet } from './coffre.js';
-import { capacites, lire, lireLentement, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
+import { capacites, lire, lireLentement, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, MICRO_BLOQUE, SANS_COUPURE, voixBritanniques } from './audio.js';
 
 const racine = document.getElementById('app');
 const LONGUEUR = 10;
@@ -98,6 +98,7 @@ function accueil() {
 
   afficher(`
     <h1>Anglais</h1>
+    ${nouvelleVersion ? '<div class="avis neutre"><p>Une nouvelle version est prête.</p><button class="bouton" id="installer">L’installer</button></div>' : ''}
     ${choix}
     <div class="espace"><button class="bouton plein" data-aller="#/seance">Séance du jour, 10 minutes</button>
       ${notions.length ? '<button class="bouton" style="margin-top:10px" data-aller="#/faibles">Travailler mes points faibles</button>' : ''}</div>
@@ -109,6 +110,7 @@ function accueil() {
     ${rubrique('Prononcer', parler)}
     ${rubrique('Verbes irréguliers', entree('#/verbes', 'La liste, par familles') + entree('#/exercice/verbes', 'Trois formes', 'Les verbes usuels', `${acquis(usuels)} / ${usuels.length}`) + entree('#/exercice/verbesTous', 'Trois formes', 'Toute la liste', `${acquis(tousVerbes().map((v) => v.id))} / ${tousVerbes().length}`))}
     ${rubrique('Suivi', entree('#/bilan', 'Bilan de la semaine', 'Temps, exercices et notions à revoir') + entree('#/sauvegarde', 'Sauvegarder ma progression') + entree('#/micro', 'Tester le son et le micro'))}`);
+  $('#installer')?.addEventListener('click', installerVersion);
   $('#portee').addEventListener('change', (e) => {
     portee = e.target.value;
     try { localStorage.setItem(CLE_PORTEE, portee); } catch { /* sans importance */ }
@@ -581,9 +583,9 @@ function brancherMicro(texte, contraste, journal = () => {}) {
     if (enCours) return enCours.arreter();
     bPrise.disabled = true;
     bParler.classList.add('actif');
-    bParler.textContent = "Je t'écoute… appuie pour terminer";
+    bParler.textContent = 'Un instant…';
     $('#verdict').innerHTML = '';
-    const ecoute = ecouter();
+    const ecoute = ecouter(9000, false, () => { bParler.textContent = SANS_COUPURE ? 'Parle maintenant' : "Je t'écoute… appuie pour terminer"; });
     enCours = ecoute;
     let html = '';
     try {
@@ -603,7 +605,7 @@ function brancherMicro(texte, contraste, journal = () => {}) {
       if (e.message === 'no-speech') silences++;
       // Deux silences de suite : le défaut vient sans doute du téléphone (signalé sous iOS 27, WebKit 321436).
       if (e.message !== 'interrompu') {
-        html = `<div class="avis neutre"><p>${h(silences >= 2 ? 'Toujours rien entendu. La reconnaissance vocale du téléphone est peut-être bloquée : ferme complètement l’application, puis rouvre-la.' : messageErreur(e.message))}</p>
+        html = `<div class="avis neutre"><p>${h(silences >= 2 ? `Toujours rien entendu. ${MICRO_BLOQUE}` : messageErreur(e.message))}</p>
           ${bPrise.dataset.possible ? '<p>Tu peux aussi t’enregistrer juste en dessous, puis comparer avec le modèle.</p>' : ''}</div>`;
       }
     }
@@ -639,7 +641,7 @@ function brancherMicro(texte, contraste, journal = () => {}) {
     } catch (e) {
       journal('enregistrement', `échec, ${e.name} ${e.message}`);
       if (quitte) return;
-      $('#prise').innerHTML = `<div class="avis neutre"><p>${h(e.name === 'NotAllowedError' ? messageErreur('not-allowed') : "L'enregistrement n'a pas fonctionné.")}</p></div>`;
+      $('#prise').innerHTML = `<div class="avis neutre"><p>${h(e.name === 'NotAllowedError' ? messageErreur('not-allowed') : e.message === 'vide' ? `L'enregistrement est vide. ${MICRO_BLOQUE}` : "L'enregistrement n'a pas fonctionné.")}</p></div>`;
     }
     enCours = null;
     if (quitte) return;
@@ -835,12 +837,28 @@ async function oublierSons(gardes) {
   }
 }
 
+// Une nouvelle version attend l'accord de l'élève, ou la prochaine ouverture : jamais de coupure en plein exercice.
+let nouvelleVersion = null;
+function suivreMiseAJour(r) {
+  const prete = () => {
+    if (!r.waiting || !navigator.serviceWorker.controller) return;
+    nouvelleVersion = r.waiting;
+    if ($('#portee')) accueil();
+  };
+  prete();
+  r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', prete));
+}
+function installerVersion() {
+  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
+  nouvelleVersion.postMessage('activer');
+}
+
 async function demarrer() {
   const chiffre = document.querySelector('meta[name="contenu"]').content === 'chiffre';
   // La copie hors connexion ne sert qu'en ligne : sur l'ordinateur, elle ressortirait d'anciens sons.
-  if (chiffre && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (chiffre && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').then(suivreMiseAJour).catch(() => {});
   try {
-    const json = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return r.json(); };
+    const json = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(`${u} ${r.status}`); return r.json(); };
     const tampon = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return r.arrayBuffer(); };
     let sons;
     let contenuNotions;
@@ -856,8 +874,9 @@ async function demarrer() {
     notions = contenuNotions || [];
     ateliers = creerAteliers({ $, h, dire, afficher, retour, entree, lecons: actives, surSortie: (f) => { nettoyer = f; } });
     if (contenuJeux) jeux = creerJeux({ $, h, dire, afficher, retour, entree, jeux: contenuJeux, question: questionDeJeu, vocabulaire: () => tous('vocabulaire'), verbes: tousVerbes });
-  } catch {
-    racine.innerHTML = '<h1>Anglais</h1><p class="espace">Le contenu n’a pas pu être chargé. Vérifie la connexion, puis rouvre l’application.</p>';
+  } catch (e) {
+    racine.innerHTML = `<h1>Anglais</h1><p class="espace">Le contenu n’a pas pu être chargé. Vérifie la connexion, puis réessaie.</p>
+      <button class="bouton plein" onclick="location.reload()">Réessayer</button><p class="doux petit">Détail : ${h(e?.message || e)}</p>`;
     return;
   }
   try { portee = localStorage.getItem(CLE_PORTEE) || 'tout'; } catch { /* valeur par défaut */ }

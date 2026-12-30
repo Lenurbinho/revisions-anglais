@@ -2,7 +2,7 @@
 // L'app repère des expressions et des erreurs connues. Elle ne note jamais une réponse libre.
 import { contientExpression, repererErreurs } from './correction.js';
 import { completer, remplir } from './textes.js';
-import { capacites, lire, lireSuite, silence, ecouter, enregistrer, messageErreur } from './audio.js';
+import { capacites, lire, lireSuite, silence, ecouter, enregistrer, messageErreur, MICRO_BLOQUE } from './audio.js';
 import { consigner, fait } from './suivi.js';
 import { choisir } from './progression.js';
 
@@ -13,6 +13,7 @@ const duree = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 // outils : fonctions d'affichage fournies par app.js. surSortie(f) : f est appelée quand on quitte l'écran affiché.
 export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, surSortie }) {
   const tout = (champ) => lecons().flatMap((l) => l[champ] || []);
+  let silences = 0; // essais de suite où le micro n'a rien donné
   let prises = []; // enregistrements gardés en mémoire le temps de l'exercice, jamais envoyés ni sauvegardés
   const oublierPrises = () => { prises.forEach((u) => URL.revokeObjectURL(u)); prises = []; };
   const ecouteur = (url) => (url ? `<audio controls src="${url}"></audio>` : '');
@@ -42,7 +43,7 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
   const trouver = (genre, id) => tout(GENRES[genre].champ).find((x) => x.id === id);
 
   /* ---------- Micro : parler (mots compris) ou s'enregistrer (se réécouter) ---------- */
-  // Les deux ne marchent pas ensemble sur téléphone : l'élève choisit. fini({ texte }) ou fini({ url }).
+  // Les deux ne marchent pas ensemble sur téléphone : l'élève choisit, ou écrit. fini({ texte }) ou fini({ url }).
   function micro(zone, { secondes, reconnaissance = true, fini }) {
     const peutParler = reconnaissance && capacites.reconnaissance;
     const peutEnregistrer = capacites.micro && capacites.enregistrement;
@@ -62,37 +63,52 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
       zone.innerHTML = `${message ? `<div class="avis neutre"><p>${h(message)}</p></div>` : ''}<div class="pile">
         ${peutParler ? '<button class="bouton plein" data-micro="parler">Répondre</button>' : ''}
         ${peutEnregistrer ? `<button class="bouton ${peutParler ? '' : 'plein'}" data-micro="enregistrer">${peutParler ? "M'enregistrer plutôt" : "M'enregistrer"}</button>` : ''}
+        ${reconnaissance ? '<button class="bouton" data-micro="ecrire">Écrire ma réponse</button>' : ''}
         <button class="lien" data-micro="passer">${peutParler || peutEnregistrer ? 'Passer' : 'J’ai répondu à voix haute'}</button></div>`;
     }
     pret(peutParler || peutEnregistrer ? '' : 'Le micro n’est pas disponible ici. Réponds quand même à voix haute.');
     zone.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-micro]');
       if (!b) return;
-      if (enCours) { clearInterval(minuterie); b.disabled = true; enCours.arreter(); return; }
+      if (enCours) { clearInterval(minuterie); b.disabled = true; b.textContent = 'Un instant…'; enCours.arreter(); return; }
       const quoi = b.dataset.micro;
       if (quoi === 'passer') return fini({});
       silence();
+      if (quoi === 'retour') return pret();
+      if (quoi === 'valider') {
+        const saisie = zone.querySelector('textarea');
+        return saisie.value.trim() ? fini({ texte: saisie.value.trim(), ecrit: true }) : saisie.focus();
+      }
+      if (quoi === 'ecrire') {
+        zone.innerHTML = `<div class="pile"><textarea class="champ courte" lang="en" rows="3" aria-label="Ta réponse, en anglais" placeholder="Ta réponse, en anglais" autocorrect="off" autocomplete="off" spellcheck="false"></textarea>
+          <button class="bouton plein" data-micro="valider">Valider</button><button class="lien" data-micro="retour">Revenir au micro</button></div>`;
+        zone.querySelector('textarea').focus();
+        return;
+      }
       zone.innerHTML = '<div class="pile"><button class="bouton actif" data-micro="arreter">Un instant…</button></div>';
       const actif = zone.querySelector('button');
       try {
-        if (quoi === 'parler') enCours = ecouter(secondes * 1000 + 500, true);
+        if (quoi === 'parler') enCours = ecouter(secondes * 1000 + 500, true, () => { if (!quitte) compter(actif); });
         else {
           actif.disabled = true;
-          const prise = await enregistrer(secondes * 1000 + 500);
+          const prise = await enregistrer(secondes * 1000 + 500, true);
           if (quitte) { prise.arreter(); return; }
           enCours = prise;
           actif.disabled = false;
+          compter(actif);
         }
-        compter(actif);
         const resultat = await enCours.resultat;
+        enCours = null; // sinon l'écran suivant couperait de nouveau cette prise
         clearInterval(minuterie);
+        silences = 0;
         if (quoi === 'enregistrer') prises.push(resultat);
         if (quitte) return;
         fini(quoi === 'parler' ? { texte: resultat } : { url: resultat });
       } catch (err) {
         clearInterval(minuterie);
         if (quitte) return;
-        pret(err.name === 'NotAllowedError' ? messageErreur('not-allowed') : quoi === 'parler' ? `${err.message === 'interrompu' ? 'L’écoute a été coupée.' : messageErreur(err.message)}${peutEnregistrer ? ' Tu peux aussi t’enregistrer.' : ''}` : "L'enregistrement n'a pas fonctionné.");
+        if (['no-speech', 'vide'].includes(err.message)) silences++;
+        pret(err.message === 'vide' || silences > 1 ? `Rien entendu. ${MICRO_BLOQUE}${reconnaissance ? ' Tu peux aussi écrire ta réponse.' : ''}` : err.name === 'NotAllowedError' ? messageErreur('not-allowed') : quoi === 'parler' ? `${err.message === 'interrompu' ? 'L’écoute a été coupée.' : messageErreur(err.message)}${peutEnregistrer ? ' Tu peux aussi t’enregistrer ou écrire.' : ''}` : "L'enregistrement n'a pas fonctionné.");
       }
     });
   }
@@ -161,7 +177,7 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
           reponses[i] = r;
           if (examen) return suivant();
           $('#micro').remove();
-          $('#avis').innerHTML = `<div class="avis neutre">${r.texte ? `<b class="titre">Ce que le téléphone a compris</b><p lang="en">${h(r.texte)}</p>${retours(r.texte, t.attendus)}` : r.url ? `<b class="titre">Ta réponse</b>${ecouteur(r.url)}` : ''}
+          $('#avis').innerHTML = `<div class="avis neutre">${r.texte ? `<b class="titre">${r.ecrit ? 'Ta réponse' : 'Ce que le téléphone a compris'}</b><p lang="en">${h(r.texte)}</p>${retours(r.texte, t.attendus)}` : r.url ? `<b class="titre">Ta réponse</b>${ecouteur(r.url)}` : ''}
             ${modele([t.modele])}</div><button class="bouton plein" id="suivant">${i + 1 < tours.length ? 'Continuer' : 'Voir l’échange entier'}</button>`;
           $('#suivant').addEventListener('click', () => { silence(); suivant(); });
           $('#suivant').scrollIntoView({ block: 'nearest', behavior: 'smooth' });

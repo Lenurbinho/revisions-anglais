@@ -51,7 +51,10 @@ export async function chargerSons(sons, lirePaquet) {
   lents = sons.lents || {};
   noms = sons.paquets;
   for (const [i, nom] of noms.entries()) {
-    try { paquets.set(i, await lirePaquet(nom)); } catch { /* ce paquet restera lu par le téléphone */ }
+    for (const pause of [0, 3000, 15000]) { // réseau instable : deux nouveaux essais
+      if (pause) await new Promise((r) => setTimeout(r, pause));
+      try { paquets.set(i, await lirePaquet(nom)); break; } catch { /* sans ce paquet, la voix du téléphone prend le relais */ }
+    }
   }
 }
 export const etatSons = () => (noms.length ? `${paquets.size} paquets sur ${noms.length}` : 'absente');
@@ -115,35 +118,91 @@ export const messageErreur = (code) => ERREURS[code] || `La reconnaissance vocal
 // Un son lancé pendant l'écoute peut bloquer la reconnaissance sur iPhone : silence() coupe donc l'écoute d'abord.
 let ecouteEnCours = null;
 
+// Défaut d'iOS 27 (WebKit 321436) : après une première écoute, les suivantes n'entendent plus rien jusqu'à la
+// fermeture de l'app. Contournement confirmé par deux développeurs, dont chaque point compte : faire parler le
+// téléphone juste avant, écouter une seule phrase, et ne jamais couper une écoute (ni stop, ni abort).
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// Les iPhone sous iOS 26 n'ont pas ce défaut : ils gardent le fonctionnement normal. Le navigateur annonce « Version/27.x ».
+export const SANS_COUPURE = IOS && Number(navigator.userAgent.match(/Version\/(\d+)/)?.[1]) >= 27;
+const attendre = (ms) => new Promise((ok) => setTimeout(ok, ms));
+let derniereFin = Promise.resolve(); // une écoute abandonnée se termine seule : la suivante l'attend
+
+const annoncer = () => new Promise((ok) => {
+  if (!synthese) return ok();
+  const e = new SpeechSynthesisUtterance('Your turn.');
+  const v = meilleureVoix();
+  if (v) e.voice = v;
+  e.lang = 'en-GB';
+  e.onend = e.onerror = ok;
+  setTimeout(ok, 4000); // le téléphone n'annonce pas toujours la fin
+  synthese.speak(e);
+});
+
 // Renvoie { arreter, resultat } ; resultat = promesse du texte compris, ou erreur avec un code.
-export function ecouter(dureeMax = 9000, longue = false) {
+// surEcoute est appelée quand l'élève peut parler.
+export function ecouter(dureeMax = 9000, longue = false, surEcoute = () => {}) {
   silence();
   const r = new Reconnaissance();
   r.lang = 'en-GB';
-  r.continuous = longue && !ANDROID; // une réponse de deux phrases contient des pauses ; sur Android, ce mode répète les mots
+  r.continuous = longue && !ANDROID && !IOS; // sur Android, ce mode répète les mots ; sur iPhone, il bloque les écoutes suivantes
   r.interimResults = true; // sur iPhone, le résultat « final » n'arrive pas toujours
   r.maxAlternatives = 1;
   let texte = '';
+  let termine = false;
   let minuterie;
   let secours;
-  const arreter = () => {
+  const couper = () => { try { r.abort(); } catch { /* déjà arrêté */ } };
+  let arreter = () => {
+    if (termine) return; // recouper une écoute finie peut rendre la suivante sourde sur iPhone
     clearTimeout(minuterie);
     try { r.stop(); } catch { /* déjà arrêté */ }
-    secours = setTimeout(() => { try { r.abort(); } catch { /* déjà arrêté */ } r.onend?.(); }, 1500);
+    secours = setTimeout(() => { couper(); r.onend?.(); }, 1500);
   };
+  if (SANS_COUPURE) arreter = () => {}; // l'écoute s'arrête seule après la phrase
   const resultat = new Promise((ok, ko) => {
-    const finir = (f) => { clearTimeout(minuterie); clearTimeout(secours); r.onend = r.onerror = r.onresult = null; ecouteEnCours = null; f(); };
-    ecouteEnCours = () => finir(() => { try { r.abort(); } catch { /* déjà arrêté */ } ko(new Error('interrompu')); });
+    const finir = (f) => {
+      if (termine) return;
+      termine = true;
+      clearTimeout(minuterie);
+      if (!SANS_COUPURE) clearTimeout(secours);
+      r.onerror = r.onresult = null;
+      if (!SANS_COUPURE) r.onend = null;
+      ecouteEnCours = null;
+      f();
+    };
+    ecouteEnCours = () => finir(() => { if (!SANS_COUPURE) couper(); ko(new Error('interrompu')); });
     r.onresult = (e) => { texte = Array.from(e.results, (x) => x[0].transcript).join(' ').trim(); };
     r.onerror = (e) => { if (!texte) finir(() => ko(new Error(e.error === 'aborted' ? 'no-speech' : e.error))); };
-    r.onend = () => finir(() => (texte ? ok(texte) : ko(new Error('no-speech'))));
-    try { r.start(); minuterie = setTimeout(arreter, dureeMax); } catch (e) { finir(() => ko(new Error(e.name))); }
+    const conclure = () => finir(() => (texte ? ok(texte) : ko(new Error('no-speech'))));
+    r.onend = conclure;
+    const lancer = () => {
+      if (termine) return;
+      try { r.start(); surEcoute(); } catch (e) { finir(() => ko(new Error(e.name))); return; }
+      if (!SANS_COUPURE) { minuterie = setTimeout(arreter, dureeMax); return; }
+      derniereFin = new Promise((fin) => {
+        r.onend = () => { clearTimeout(secours); fin(); conclure(); };
+        secours = setTimeout(() => { couper(); fin(); conclure(); }, Math.max(dureeMax, 20000)); // dernier recours
+      });
+    };
+    if (SANS_COUPURE) Promise.race([derniereFin, attendre(8000)]).then(() => !termine && annoncer()).then(lancer);
+    else lancer();
   });
   return { arreter, resultat };
 }
 
-// Renvoie { arreter, resultat } ; resultat = promesse de l'adresse du son enregistré.
-export async function enregistrer(dureeMax = 60000) {
+// Faux si le son ne contient rien d'écoutable. Sans réponse du téléphone, on laisse le bénéfice du doute.
+const ecoutable = (url) => new Promise((ok) => {
+  const a = new Audio();
+  a.onloadedmetadata = () => ok(true);
+  a.onerror = () => ok(false);
+  setTimeout(() => ok(true), 2000);
+  a.preload = 'metadata';
+  a.src = url;
+  a.load();
+});
+
+// Renvoie { arreter, resultat } ; resultat = promesse de l'adresse du son enregistré, ou erreur « vide ».
+export async function enregistrer(dureeMax = 60000, verifier = false) {
   silence();
   const flux = await navigator.mediaDevices.getUserMedia({ audio: true });
   const m = new MediaRecorder(flux);
@@ -151,12 +210,19 @@ export async function enregistrer(dureeMax = 60000) {
   const resultat = new Promise((ok, ko) => {
     m.ondataavailable = (e) => { if (e.data.size) morceaux.push(e.data); };
     m.onerror = () => { flux.getTracks().forEach((t) => t.stop()); ko(new Error('enregistrement')); };
-    m.onstop = () => {
+    m.onstop = async () => {
       flux.getTracks().forEach((t) => t.stop()); // libère le micro
-      ok(URL.createObjectURL(new Blob(morceaux, { type: m.mimeType })));
+      const son = new Blob(morceaux, { type: m.mimeType });
+      const url = URL.createObjectURL(son);
+      if (son.size && (!verifier || await ecoutable(url))) return ok(url);
+      URL.revokeObjectURL(url);
+      ko(new Error('vide'));
     };
   });
   m.start();
   const minuterie = setTimeout(() => m.state !== 'inactive' && m.stop(), dureeMax);
   return { resultat, arreter: () => { clearTimeout(minuterie); if (m.state !== 'inactive') m.stop(); } };
 }
+
+// Quoi dire quand le micro n'a rien donné.
+export const MICRO_BLOQUE = 'Le micro du téléphone semble bloqué. Ferme complètement l’application, puis rouvre-la.';
