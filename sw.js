@@ -2,7 +2,7 @@
 const CACHE = 'anglais-v2';
 const BASE = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/audio.js', 'js/correction.js', 'js/progression.js', 'js/coffre.js', 'js/textes.js',
+  'js/app.js', 'js/audio.js', 'js/correction.js', 'js/progression.js', 'js/coffre.js', 'js/sauvegarde.js', 'js/textes.js',
   'js/jeux.js', 'js/logique.js', 'js/scenes.js',
   'icons/icone-180.png', 'icons/icone-192.png',
 ];

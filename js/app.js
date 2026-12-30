@@ -1,7 +1,8 @@
 import { corrigerConjugaison, corrigerVocabulaire, corrigerPhrase, corrigerDictee, corrigerForme, comparerParole } from './correction.js';
 import { sansMarques, phraseConjugaison, phraseChoix, troisFormes, estDictable } from './textes.js';
 import { creerJeux } from './jeux.js';
-import { noter, choisir, acquis } from './progression.js';
+import { noter, choisir, acquis, niveau } from './progression.js';
+import { lireSauvegarde, sauvegarder, restaurer, derniereSauvegarde, questionsVues } from './sauvegarde.js';
 import { ouvrir, ouvrirPaquet } from './coffre.js';
 import { capacites, lire, lireLentement, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
 
@@ -9,6 +10,7 @@ const racine = document.getElementById('app');
 const LONGUEUR = 10;
 let lecons = [];
 let familles = []; // verbes irréguliers
+let notions = [];
 let jeux = null;
 let nettoyer = () => {}; // arrête micro et son quand on quitte un écran
 
@@ -64,7 +66,7 @@ function dictees() {
 }
 function paires() {
   const vus = new Set();
-  return tous('parler').flatMap((g) => g.items).filter((i) => i.contraste && !vus.has(i.en) && vus.add(i.en));
+  return tous('parler').flatMap((g) => g.items.map((i) => ({ ...i, notion: g.notion }))).filter((i) => i.contraste && !vus.has(i.en) && vus.add(i.en));
 }
 
 /* ---------- Accueil ---------- */
@@ -94,14 +96,15 @@ function accueil() {
   afficher(`
     <h1>Anglais</h1>
     ${choix}
-    <div class="espace"><button class="bouton plein" data-aller="#/seance">Séance du jour, 10 minutes</button></div>
+    <div class="espace"><button class="bouton plein" data-aller="#/seance">Séance du jour, 10 minutes</button>
+      ${notions.length ? '<button class="bouton" style="margin-top:10px" data-aller="#/faibles">Travailler mes points faibles</button>' : ''}</div>
     ${rubrique('Réviser', fiches)}
     ${rubrique("S'entraîner", exos)}
     ${rubrique('Jeux', jeux?.menu())}
     ${rubrique('Comprendre', lire)}
     ${rubrique('Parler', parler)}
     ${rubrique('Verbes irréguliers', entree('#/verbes', 'La liste, par familles') + entree('#/exercice/verbes', 'Trois formes', 'Les verbes usuels', `${acquis(usuels)} / ${usuels.length}`) + entree('#/exercice/verbesTous', 'Trois formes', 'Toute la liste', `${acquis(tousVerbes().map((v) => v.id))} / ${tousVerbes().length}`))}
-    <p class="espace"><button class="lien" data-aller="#/micro">Tester le son et le micro</button></p>`);
+    <p class="espace"><button class="lien" data-aller="#/micro">Tester le son et le micro</button><br><button class="lien" data-aller="#/sauvegarde">Sauvegarder ma progression</button></p>`);
   $('#portee').addEventListener('change', (e) => {
     portee = e.target.value;
     try { localStorage.setItem(CLE_PORTEE, portee); } catch { /* sans importance */ }
@@ -192,6 +195,41 @@ function seance() {
   const parType = { traduire: 3, comprendre: 1, choix: 2, temps: 1, conjugaison: 2, corriger: 1, ordre: 1, dictee: 1, entendre: 1, verbes: 2 };
   const questions = Object.entries(parType).flatMap(([type, n]) => choisir(EXERCICES[type].banque(), n, EXERCICES[type].cle).map((item) => ({ type, item })));
   lancerSerie('Séance du jour', melange(questions), { refaire: seance });
+}
+
+/* ---------- Points faibles ---------- */
+const notionDe = (type, item) => (type === 'dictee' ? 'dictee' : type === 'verbes' ? 'irreguliers' : item.notion);
+
+// Notions où la dernière réponse est fausse pour au moins deux questions, les plus fragiles d'abord.
+function pointsFaibles() {
+  const bilans = new Map(notions.map((n) => [n.id, { ...n, vues: 0, ratees: [], reste: [] }]));
+  for (const [type, x] of Object.entries(EXERCICES)) {
+    if (type === 'verbesTous') continue;
+    for (const item of x.banque()) {
+      const b = bilans.get(notionDe(type, item));
+      if (!b) continue;
+      const n = niveau(x.cle(item));
+      if (n !== undefined) b.vues++;
+      (n === 0 ? b.ratees : b.reste).push({ type, item });
+    }
+  }
+  const part = (b) => b.ratees.length / b.vues;
+  return [...bilans.values()].filter((b) => b.vues >= 3 && b.ratees.length >= 2).sort((a, b) => part(b) - part(a) || b.ratees.length - a.ratees.length);
+}
+
+function faibles(id) {
+  const liste = pointsFaibles();
+  if (id) {
+    const b = liste.find((x) => x.id === id);
+    if (!b) { location.hash = '#/faibles'; return; }
+    const cle = (q) => EXERCICES[q.type].cle(q.item);
+    const ratees = choisir(b.ratees, LONGUEUR, cle);
+    lancerSerie(b.titre, melange([...ratees, ...choisir(b.reste, LONGUEUR - ratees.length, cle)]), { refaire: () => faibles(id) });
+    return;
+  }
+  afficher(`${retour()}<h1>Mes points faibles</h1>
+    <p class="espace">${liste.length ? 'Les notions où tes dernières réponses étaient souvent fausses. Une question réussie sort de la liste.' : 'Rien à signaler pour l’instant. Une notion apparaît ici quand au moins deux de ses questions sont ratées.'}</p>
+    ${liste.length ? `<div class="liste">${liste.slice(0, 5).map((b) => entree(`#/faibles/${b.id}`, h(b.titre), `${b.ratees.length} à reprendre sur ${b.vues} questions vues`)).join('')}</div>` : '<div class="pile"><button class="bouton plein" data-aller="#/seance">Séance du jour</button></div>'}`);
 }
 
 // Une seule question, posée par un jeu. suite(juste) reprend la partie ; quitter() y revient sans répondre.
@@ -505,6 +543,8 @@ function parler(idLecon, idGroupe) {
   montrer();
 }
 
+let silences = 0; // essais de suite où le téléphone n'a rien renvoyé
+
 // Relie les boutons « parle » et « m'enregistrer » de l'écran affiché.
 function brancherMicro(texte, contraste, journal = () => {}) {
   const bParler = $('#essayer');
@@ -519,6 +559,7 @@ function brancherMicro(texte, contraste, journal = () => {}) {
     $('#verdict').innerHTML = "<div class=\"avis neutre\"><p>Ce navigateur ne sait pas vérifier la parole. Enregistre-toi et compare avec le modèle.</p></div>";
   }
   if (!capacites.micro || !capacites.enregistrement) bPrise.disabled = true;
+  else bPrise.dataset.possible = 'oui';
 
   bParler.addEventListener('click', async () => {
     if (enCours) return enCours.arreter();
@@ -528,20 +569,26 @@ function brancherMicro(texte, contraste, journal = () => {}) {
     $('#verdict').innerHTML = '';
     const ecoute = ecouter();
     enCours = ecoute;
-    let html;
+    let html = '';
     try {
       const entendu = await ecoute.resultat;
+      silences = 0;
       journal('reconnaissance', `OK, compris « ${entendu} »`);
       const { mots, complet } = comparerParole(texte, entendu);
       const confondu = contraste && comparerParole(contraste, entendu).complet;
       html = `<div class="avis ${complet ? 'juste' : 'faux'}">
-        <b class="titre">${complet ? "L'iPhone t'a comprise" : confondu ? `L'iPhone a compris « ${h(contraste)} »` : "Tout n'a pas été compris"}</b>
+        <b class="titre">${complet ? "C'est bien compris" : confondu ? `Le téléphone a compris « ${h(contraste)} »` : "Tout n'a pas été compris"}</b>
         ${mots.length > 1 ? `<p class="compris" lang="en">${motsColores(mots)}</p>` : ''}
         ${complet ? '' : `<p>Entendu : « <span lang="en">${h(entendu)}</span> »</p>`}
         <p class="petit">${complet ? 'Le mot est reconnaissable. Enregistre-toi pour comparer le son avec le modèle.' : 'Réécoute lentement, puis réessaie.'}</p></div>`;
     } catch (e) {
       journal('reconnaissance', `échec, code « ${e.message} »`);
-      html = `<div class="avis neutre"><p>${h(messageErreur(e.message))}</p></div>`;
+      if (e.message === 'no-speech') silences++;
+      // Deux silences de suite : le défaut vient sans doute du téléphone (signalé sous iOS 27, WebKit 321436).
+      if (e.message !== 'interrompu') {
+        html = `<div class="avis neutre"><p>${h(silences >= 2 ? 'Toujours rien entendu. La reconnaissance vocale du téléphone est peut-être bloquée : ferme complètement l’application, puis rouvre-la.' : messageErreur(e.message))}</p>
+          ${bPrise.dataset.possible ? '<p>Tu peux aussi t’enregistrer juste en dessous, puis comparer avec le modèle.</p>' : ''}</div>`;
+      }
     }
     enCours = null;
     if (quitte) return;
@@ -627,6 +674,42 @@ function testMicro() {
   setTimeout(ecrire, 800);
 }
 
+/* ---------- Sauvegarde ---------- */
+const jourFr = (d) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+function ecranSauvegarde() {
+  const derniere = derniereSauvegarde();
+  afficher(`${retour()}<h1>Sauvegarde</h1>
+    <p class="espace">Ta progression est gardée sur ce téléphone seulement. Une sauvegarde permet de la retrouver si tu en changes ou si l'application est effacée.</p>
+    <p class="doux">${questionsVues()} questions travaillées. ${derniere ? `Dernière sauvegarde&nbsp;: ${jourFr(derniere)}.` : 'Aucune sauvegarde pour l’instant.'}</p>
+    <div class="pile"><button class="bouton plein" id="sauver">Sauvegarder</button><p class="petit doux">Garde le fichier hors du téléphone, par exemple dans tes e-mails ou ton espace en ligne.</p></div>
+    <h2>Restaurer</h2>
+    <p>Choisis un fichier de sauvegarde. Il remplacera la progression de ce téléphone.</p>
+    <input class="hors-ecran" type="file" id="fichier"><label class="bouton" for="fichier">Choisir un fichier</label>
+    <div id="avis" aria-live="polite"></div>`);
+  const dire = (classe, texte) => { $('#avis').innerHTML = `<div class="avis ${classe}"><p>${texte}</p></div>`; };
+  $('#sauver').addEventListener('click', async () => {
+    try { if (await sauvegarder()) ecranSauvegarde(); }
+    catch { dire('faux', 'La sauvegarde n’a pas fonctionné. Réessaie.'); }
+  });
+  $('#fichier').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    e.target.value = '';
+    let s;
+    try { s = lireSauvegarde(await f.text()); }
+    catch { dire('faux', 'Ce fichier n’est pas une sauvegarde de l’application. Rien n’a été changé.'); return; }
+    $('#avis').innerHTML = `<div class="avis neutre"><p>Sauvegarde du ${jourFr(s.date)}, ${Object.keys(s.progression).length} questions travaillées. Elle remplacera les ${questionsVues()} questions de ce téléphone.</p></div>
+      <div class="pile"><button class="bouton plein" id="confirmer">Remplacer ma progression</button><button class="bouton" id="annuler">Annuler</button></div>`;
+    $('#annuler').addEventListener('click', ecranSauvegarde);
+    $('#confirmer').addEventListener('click', () => {
+      try { restaurer(s); } catch { dire('faux', 'Le téléphone n’a pas pu enregistrer la sauvegarde.'); return; }
+      location.hash = '#/';
+      location.reload();
+    });
+  });
+}
+
 /* ---------- Navigation ---------- */
 function router() {
   const [page, a, b] = location.hash.replace(/^#\/?/, '').split('/');
@@ -634,6 +717,8 @@ function router() {
   else if (page === 'lecon') sommaire(a, b);
   else if (page === 'exercice') exercice(a);
   else if (page === 'seance') seance();
+  else if (page === 'faibles') faibles(a);
+  else if (page === 'sauvegarde') ecranSauvegarde();
   else if (page === 'verbes') listeVerbes();
   else if (jeux && ['logimage', 'puzzle', 'enquete'].includes(page)) jeux[page](a);
   else if (page === 'comprendre') comprendreTexte(a, b);
@@ -697,15 +782,17 @@ async function demarrer() {
     const json = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return r.json(); };
     const tampon = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return r.arrayBuffer(); };
     let sons;
+    let contenuNotions;
     let contenuJeux;
     if (chiffre) {
-      ({ lecons, familles, jeux: contenuJeux, sons } = await deverrouiller(await json('data/programme.json')));
+      ({ lecons, familles, jeux: contenuJeux, notions: contenuNotions, sons } = await deverrouiller(await json('data/programme.json')));
       chargerSons(sons, async (p) => ouvrirPaquet(await tampon('data/' + p), sons.cle)).then(() => oublierSons(sons.paquets));
     } else {
       const index = await json('data/lecons.json');
-      [lecons, familles, contenuJeux, sons] = await Promise.all([Promise.all(index.map((l) => json('data/' + l.fichier))), json('data/verbes.json'), json('data/jeux.json'), json('data/sons.json').catch(() => null)]);
+      [lecons, familles, contenuJeux, contenuNotions, sons] = await Promise.all([Promise.all(index.map((l) => json('data/' + l.fichier))), json('data/verbes.json'), json('data/jeux.json'), json('data/notions.json'), json('data/sons.json').catch(() => null)]);
       if (sons) chargerSons(sons, (p) => tampon('data/' + p));
     }
+    notions = contenuNotions || [];
     if (contenuJeux) jeux = creerJeux({ $, h, dire, afficher, retour, entree, jeux: contenuJeux, question: questionDeJeu, vocabulaire: () => tous('vocabulaire'), verbes: tousVerbes });
   } catch {
     racine.innerHTML = '<h1>Anglais</h1><p class="espace">Le contenu n’a pas pu être chargé. Vérifie la connexion, puis rouvre l’application.</p>';
@@ -713,6 +800,7 @@ async function demarrer() {
   }
   try { portee = localStorage.getItem(CLE_PORTEE) || 'tout'; } catch { /* valeur par défaut */ }
   if (portee !== 'tout' && !lecons.some((l) => l.id === portee)) portee = 'tout';
+  navigator.storage?.persist?.().catch(() => {}); // demande au téléphone de ne pas effacer la progression
   window.addEventListener('hashchange', router);
   router();
 }

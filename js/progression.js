@@ -36,6 +36,9 @@ export function choisir(items, nombre, cle = (x) => x.id) {
   return melanger(melanger(items).sort((a, b) => rang(a) - rang(b)).slice(0, nombre));
 }
 
+// Niveau d'une question : undefined si jamais vue, 0 si la dernière réponse était fausse.
+export const niveau = (id) => donnees[id]?.n;
+
 export function acquis(ids) {
   return ids.filter((id) => donnees[id] && donnees[id].n >= 1).length;
 }

@@ -166,6 +166,9 @@ audio { width: 100%; margin-top: 10px; }
 .mot-tuile:disabled { cursor: default; }
 .mots .mot-tuile:disabled { opacity: .25; }
 
+.hors-ecran { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.hors-ecran:focus-visible + * { outline: 3px solid #86a3e6; }
+
 /* Jeux */
 .logi { display: grid; border-right: 2px solid var(--texte); border-bottom: 2px solid var(--texte); touch-action: none; user-select: none; -webkit-user-select: none; }
 .logi-haut, .logi-ligne { display: grid; grid-template-columns: 58px repeat(var(--l), minmax(0, 1fr)); }

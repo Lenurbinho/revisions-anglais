@@ -88,21 +88,30 @@ export function lireSuite(textes) {
 }
 
 export function silence() {
+  ecouteEnCours?.();
   tour++;
   lecteur.onended = null;
   lecteur.pause();
   synthese?.cancel();
 }
 
+const ANDROID = /Android/i.test(navigator.userAgent);
 const ERREURS = {
-  'not-allowed': "Le micro est bloqué. Autorise-le quand l'iPhone le demande, ou dans Réglages.",
-  'service-not-allowed': 'La reconnaissance vocale est refusée. Vérifie que la Dictée est activée : Réglages, Général, Clavier.',
+  'not-allowed': ANDROID
+    ? 'Le micro est bloqué. Autorise-le quand le téléphone le demande, ou dans ses réglages : Applications, Chrome, Autorisations, Micro.'
+    : 'Le micro est bloqué. Autorise-le quand le téléphone le demande, ou dans Réglages.',
+  'service-not-allowed': ANDROID
+    ? "La reconnaissance vocale est refusée. Vérifie que l'application Google est installée, activée et à jour."
+    : 'La reconnaissance vocale est refusée. Vérifie que la Dictée est activée : Réglages, Général, Clavier.',
+  'language-not-supported': "La reconnaissance vocale de l'anglais n'est pas disponible sur ce téléphone.",
   'no-speech': "Rien entendu. Parle juste après avoir appuyé, près du téléphone.",
   'audio-capture': "Le micro n'est pas disponible. Ferme les autres apps qui l'utilisent.",
   network: 'La reconnaissance a besoin d’une connexion internet.',
-  aborted: "L'écoute a été interrompue. Réessaie.",
 };
 export const messageErreur = (code) => ERREURS[code] || `La reconnaissance vocale n'a pas fonctionné (${code}).`;
+
+// Un son lancé pendant l'écoute peut bloquer la reconnaissance sur iPhone : silence() coupe donc l'écoute d'abord.
+let ecouteEnCours = null;
 
 // Renvoie { arreter, resultat } ; resultat = promesse du texte compris, ou erreur avec un code.
 export function ecouter(dureeMax = 9000) {
@@ -120,9 +129,10 @@ export function ecouter(dureeMax = 9000) {
     secours = setTimeout(() => { try { r.abort(); } catch { /* déjà arrêté */ } r.onend?.(); }, 1500);
   };
   const resultat = new Promise((ok, ko) => {
-    const finir = (f) => { clearTimeout(minuterie); clearTimeout(secours); r.onend = r.onerror = r.onresult = null; f(); };
+    const finir = (f) => { clearTimeout(minuterie); clearTimeout(secours); r.onend = r.onerror = r.onresult = null; ecouteEnCours = null; f(); };
+    ecouteEnCours = () => finir(() => { try { r.abort(); } catch { /* déjà arrêté */ } ko(new Error('interrompu')); });
     r.onresult = (e) => { texte = Array.from(e.results, (x) => x[0].transcript).join(' ').trim(); };
-    r.onerror = (e) => { if (!texte) finir(() => ko(new Error(e.error))); };
+    r.onerror = (e) => { if (!texte) finir(() => ko(new Error(e.error === 'aborted' ? 'no-speech' : e.error))); };
     r.onend = () => finir(() => (texte ? ok(texte) : ko(new Error('no-speech'))));
     try { r.start(); minuterie = setTimeout(arreter, dureeMax); } catch (e) { finir(() => ko(new Error(e.name))); }
   });
