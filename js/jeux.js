@@ -4,6 +4,7 @@ import { corrigerVocabulaire } from './correction.js';
 import { troisFormes } from './textes.js';
 import { choisir, noter } from './progression.js';
 import { lire } from './audio.js';
+import { consigner } from './suivi.js';
 import { SCENES } from './scenes.js';
 
 const CLE = 'anglais-jeux-v1';
@@ -76,7 +77,7 @@ export function creerJeux({ $, h, dire, afficher, retour, entree, jeux, question
         p.commence = true;
         garder();
         marquerIndices();
-        if (fini()) { p.fini = true; garder(); image(true); }
+        if (fini()) { p.fini = true; garder(); consigner({ e: 'logimage', i: id }); image(true); }
       };
       cases.forEach((_, n) => peindre(n));
       marquerIndices();
@@ -244,6 +245,7 @@ export function creerJeux({ $, h, dire, afficher, retour, entree, jeux, question
     function terminer() {
       compte.n = (compte.n || 0) + 1;
       garder();
+      consigner({ e: 'puzzle', i: mode });
       $('#pieces').remove();
       $('.places').remove();
       $('#avis').innerHTML = `<div class="avis juste"><b class="titre">${rates.size ? 'Image terminée' : 'Image terminée, sans erreur'}</b>${dire(dessin.en)}<p>${h(dessin.fr)}</p></div>
@@ -330,6 +332,7 @@ export function creerJeux({ $, h, dire, afficher, retour, entree, jeux, question
         return bloc('faux', `L'indice ${viole + 1} n'est pas respecté`, `${ecouteSeule ? '' : `<p>Relis-le avec attention :</p>`}${dire(e.indices[viole].en)}`);
       }
       if (!complet) return bloc('neutre', "Pas d'erreur, mais la grille n'est pas complète", '<p>Il faut une coche par ligne dans chaque tableau.</p>');
+      if (!p.fini) consigner({ e: 'enquete', i: id });
       p.fini = true;
       garder();
       bloc('juste', 'Enquête résolue', `${e.personnes.map((q, y) => `<p lang="en"><b>${h(q)}</b> : ${e.categories.map((c, k) => h(c.valeurs[oui(k, y)])).join(', ')}</p>`).join('')}`);

@@ -14,6 +14,17 @@ export const phraseChoix = (q) => (q.question.includes('___') ? sansParenthese(q
 
 export const troisFormes = (v) => [v.base, v.passe[0].replace(' / ', ', '), v.participe[0]].join(', ');
 
+// Dialogue : un détail change d'une fois à l'autre (quantité, jour…).
+export const remplir = (texte, detail) => texte.replace(/\{(\w+)\}/g, (m, cle) => detail[cle]);
+export const completer = (texte, detail) => majuscule(remplir(texte, detail));
+export const versions = (texte, d) => [...new Set((d.details?.length ? d.details : [{}]).map((x) => completer(texte, x)))];
+
+// Textes dits par une autre voix que la voix habituelle.
+export const textesHomme = (l) => [
+  ...(l.dialogues || []).filter((d) => d.voix === 'homme').flatMap((d) => d.tours.flatMap((t) => versions(t.en, d))),
+  ...(l.comprehension || []).filter((c) => c.voix === 'homme').flatMap((c) => c.paragraphes.map((p) => p.en || p)),
+];
+
 export function textesLecon(l) {
   const t = [];
   for (const f of l.fiches) {
@@ -32,6 +43,8 @@ export function textesLecon(l) {
   for (const x of l.ordre || []) t.push(x.en);
   for (const c of l.comprehension || []) t.push(...c.paragraphes.map((p) => p.en || p));
   for (const g of l.parler) for (const x of g.items) t.push(x.en, x.phrase);
+  for (const d of l.dialogues || []) for (const x of d.tours) t.push(...versions(x.en, d), ...versions(x.modele, d));
+  for (const x of l.exposes || []) t.push(...x.modele);
   return [...new Set(t.filter(Boolean))];
 }
 

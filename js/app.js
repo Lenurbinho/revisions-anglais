@@ -2,6 +2,8 @@ import { corrigerConjugaison, corrigerVocabulaire, corrigerPhrase, corrigerDicte
 import { sansMarques, phraseConjugaison, phraseChoix, troisFormes, estDictable } from './textes.js';
 import { creerJeux } from './jeux.js';
 import { noter, choisir, acquis, niveau } from './progression.js';
+import { consigner, repecherDernier, compterTemps, lireHistorique, lireTemps, calculerBilan, lundi, decaler, ASSEZ } from './suivi.js';
+import { creerAteliers } from './ateliers.js';
 import { lireSauvegarde, sauvegarder, restaurer, derniereSauvegarde, questionsVues } from './sauvegarde.js';
 import { ouvrir, ouvrirPaquet } from './coffre.js';
 import { capacites, lire, lireLentement, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, voixBritanniques } from './audio.js';
@@ -12,6 +14,7 @@ let lecons = [];
 let familles = []; // verbes irréguliers
 let notions = [];
 let jeux = null;
+let ateliers = null; // dialogues, e-mails, sujets et entraînement de type examen
 let nettoyer = () => {}; // arrête micro et son quand on quitte un écran
 
 const h = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -90,7 +93,7 @@ function accueil() {
     const ids = x.banque().map(x.cle);
     return ids.length ? entree(`#/exercice/${k}`, x.titre, x.detail, `${acquis(ids)} / ${ids.length}`) : '';
   }).join('');
-  const lire = actives().flatMap((l) => (l.comprehension || []).map((c) => entree(`#/comprendre/${l.id}/${c.id}`, h(c.titre), c.sorte === 'dialogue' ? 'Dialogue et questions' : 'Texte et questions'))).join('');
+  const comprendre = actives().flatMap((l) => l.comprehension || []);
   const usuels = tousVerbes().filter((v) => v.usuel).map((v) => v.id);
 
   afficher(`
@@ -101,16 +104,20 @@ function accueil() {
     ${rubrique('Réviser', fiches)}
     ${rubrique("S'entraîner", exos)}
     ${rubrique('Jeux', jeux?.menu())}
-    ${rubrique('Comprendre', lire)}
-    ${rubrique('Parler', parler)}
+    ${rubrique('Comprendre', portee === 'tout' && comprendre.length > 3 ? entree('#/comprendre', 'Textes, dialogues et messages', 'Lire ou écouter, puis répondre', comprendre.length) : listeComprendre())}
+    ${rubrique("S'exprimer", ateliers?.menu())}
+    ${rubrique('Prononcer', parler)}
     ${rubrique('Verbes irréguliers', entree('#/verbes', 'La liste, par familles') + entree('#/exercice/verbes', 'Trois formes', 'Les verbes usuels', `${acquis(usuels)} / ${usuels.length}`) + entree('#/exercice/verbesTous', 'Trois formes', 'Toute la liste', `${acquis(tousVerbes().map((v) => v.id))} / ${tousVerbes().length}`))}
-    <p class="espace"><button class="lien" data-aller="#/micro">Tester le son et le micro</button><br><button class="lien" data-aller="#/sauvegarde">Sauvegarder ma progression</button></p>`);
+    ${rubrique('Suivi', entree('#/bilan', 'Bilan de la semaine', 'Temps, exercices et notions à revoir') + entree('#/sauvegarde', 'Sauvegarder ma progression') + entree('#/micro', 'Tester le son et le micro'))}`);
   $('#portee').addEventListener('change', (e) => {
     portee = e.target.value;
     try { localStorage.setItem(CLE_PORTEE, portee); } catch { /* sans importance */ }
     accueil();
   });
 }
+
+const SORTES = { dialogue: 'Dialogue à écouter', message: 'Message à écouter', lecture: 'Texte à lire' };
+const listeComprendre = () => actives().flatMap((l) => (l.comprehension || []).map((c) => entree(`#/comprendre/${l.id}/${c.id}`, `<span lang="en">${h(c.titre)}</span>`, `${portee === 'tout' ? `${h(l.titre)}, ` : ''}${portee === 'tout' ? SORTES[c.sorte].toLowerCase() : SORTES[c.sorte]}`))).join('');
 
 function sommaire(idLecon, genre) {
   const l = lecons.find((x) => x.id === idLecon);
@@ -137,6 +144,7 @@ function fiche(idLecon, idFiche) {
   const f = l?.fiches.find((x) => x.id === idFiche);
   if (!f) return accueil();
   const suite = l.fiches[l.fiches.indexOf(f) + 1];
+  consigner({ e: 'fiche', i: `${l.id}/${f.id}` });
   afficher(`${portee === 'tout' ? retour(`#/lecon/${l.id}/fiches`, h(l.titre)) : retour()}<h1>${h(f.titre)}</h1>${f.blocs.map((b) => BLOCS[b.type](b)).join('')}
     <div class="pile espace"><button class="bouton plein" data-aller="${suite ? `#/fiche/${l.id}/${suite.id}` : '#/'}">${suite ? 'Fiche suivante' : "Retour à l'accueil"}</button></div>`);
 }
@@ -157,12 +165,12 @@ function listeVerbes() {
 /* ---------- Compréhension ---------- */
 function comprendreTexte(idLecon, id) {
   const c = lecons.find((x) => x.id === idLecon)?.comprehension?.find((x) => x.id === id);
-  if (!c) return accueil();
-  const dialogue = c.sorte === 'dialogue';
+  if (!c) return afficher(`${retour()}<h1>Comprendre</h1><div class="liste espace">${listeComprendre()}</div>`);
+  const dialogue = c.sorte !== 'lecture';
   const textes = c.paragraphes.map((p) => p.en || p);
   let visible = !dialogue;
   const montrer = () => {
-    afficher(`${retour()}<h1 lang="en">${h(c.titre)}</h1>
+    afficher(`${portee === 'tout' ? retour('#/comprendre', 'Comprendre') : retour()}<h1 lang="en">${h(c.titre)}</h1>
       <p class="espace">${dialogue ? "Écoute une première fois sans lire. Affiche le texte ensuite, si tu en as besoin." : "Lis une fois pour l'idée générale, puis une seconde fois pour les détails."}</p>
       <div class="rangee"><button class="bouton ${dialogue ? 'plein' : ''}" id="toutLire">Tout écouter</button><button class="bouton" id="voir">${visible ? 'Cacher le texte' : 'Afficher le texte'}</button></div>
       ${visible ? `<div class="texte">${c.paragraphes.map((p) => `<div class="replique">${p.qui ? `<small>${h(p.qui)}</small>` : ''}<button class="dire" data-dire="${h(p.en || p)}" aria-label="Écouter ce passage"><span lang="en">${h(p.en || p)}</span>${SON}</button></div>`).join('')}</div>` : ''}
@@ -232,6 +240,12 @@ function faibles(id) {
     ${liste.length ? `<div class="liste">${liste.slice(0, 5).map((b) => entree(`#/faibles/${b.id}`, h(b.titre), `${b.ratees.length} à reprendre sur ${b.vues} questions vues`)).join('')}</div>` : '<div class="pile"><button class="bouton plein" data-aller="#/seance">Séance du jour</button></div>'}`);
 }
 
+// Garde la réponse dans l'historique. Une réponse fausse est gardée en entier, pour le bilan.
+function garderTrace(type, item, juste, saisie = '') {
+  const attendu = type === 'comprendre' ? item.fr : type === 'choix' ? phraseChoix(item) ?? `${item.question} ${item.reponse}` : type === 'temps' ? `${item.reponse} : « ${sansMarques(item.phrase)} »` : RAPPEL[type](item)[0];
+  consigner({ e: type, i: EXERCICES[type].cle(item), j: juste ? 1 : 0, n: notionDe(type === 'verbesTous' ? 'verbes' : type, item), ...(juste ? {} : { s: saisie.slice(0, 200), a: attendu }) });
+}
+
 // Une seule question, posée par un jeu. suite(juste) reprend la partie ; quitter() y revient sans répondre.
 function questionDeJeu(entete, suite, quitter) {
   const types = ['choix', 'temps', 'traduire', 'conjugaison', 'verbes'].filter((t) => EXERCICES[t].banque().length);
@@ -243,8 +257,8 @@ function questionDeJeu(entete, suite, quitter) {
     type,
     reprise: false,
     entete: () => entete,
-    valider(juste) { resultat = juste; noter(x.cle(item), juste); },
-    repecher() { resultat = true; noter(x.cle(item), true); },
+    valider(juste, saisie) { resultat = juste; noter(x.cle(item), juste); garderTrace(type, item, juste, saisie); },
+    repecher() { resultat = true; noter(x.cle(item), true); repecherDernier(x.cle(item)); },
     avis: (...a) => montrerAvis(s, () => { silence(); suite(resultat); }, ...a),
   };
   x.poser(item, s);
@@ -288,10 +302,11 @@ function lancerSerie(titre, questions, { refaire }) {
       <div class="avance" role="progressbar" aria-valuemin="0" aria-valuemax="${file.length}" aria-valuenow="${i}" aria-label="Avancement"><i style="width:${(i / file.length) * 100}%"></i></div>
       ${file[i].reprise ? '<p class="doux petit">On reprend une réponse ratée.</p>' : ''}`,
     // Une question ratée revient une fois à la fin de la série.
-    valider(juste) {
+    valider(juste, saisie) {
       const q = file[i];
       if (q.reprise) return;
       noter(cle(q), juste);
+      garderTrace(q.type, q.item, juste, saisie);
       if (juste) justes++;
       else { rates.push(q); file.push({ ...q, reprise: true }); }
     },
@@ -300,6 +315,7 @@ function lancerSerie(titre, questions, { refaire }) {
       const q = file[i];
       if (q.reprise) return;
       noter(cle(q), true);
+      repecherDernier(cle(q));
       justes++;
       rates.splice(rates.indexOf(q), 1);
       file.splice(file.findIndex((f) => f.reprise && f.item === q.item && f.type === q.type), 1);
@@ -334,7 +350,7 @@ function brancherChoix(zone, reponse, suite) {
     const juste = b.dataset.choix === reponse;
     boutons.forEach((o) => { o.disabled = true; if (o.dataset.choix === reponse) o.classList.add('bon'); });
     if (!juste) b.classList.add('mauvais');
-    suite(juste);
+    suite(juste, b.dataset.choix);
   }));
 }
 const boutonsChoix = (options, langue = '') => `<div class="pile choix">${options.map((o) => `<button class="bouton" data-choix="${h(o)}" ${langue ? `lang="${langue}"` : ''}>${h(o)}</button>`).join('')}</div>`;
@@ -344,9 +360,9 @@ function poserTemps(item, s) {
   afficher(`${s.entete()}<p class="doux">À quel temps est le verbe souligné ?</p>
     <p class="question" lang="en">${avecMarques(item.phrase, false)}</p>
     ${boutonsChoix(tempsProposes())}<div id="avis" aria-live="polite"></div>`);
-  brancherChoix(racine, item.reponse, (juste) => {
+  brancherChoix(racine, item.reponse, (juste, choisi) => {
     $('.question').innerHTML = avecMarques(item.phrase, true);
-    s.valider(juste);
+    s.valider(juste, choisi);
     s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : `C'est le ${item.reponse}`, `<p>${h(item.pourquoi)}</p>${dire(sansMarques(item.phrase))}`);
   });
 }
@@ -355,9 +371,9 @@ function poserChoix(item, s) {
   const phrase = phraseChoix(item);
   afficher(`${s.entete()}<p class="question ${phrase || item.question.length < 60 ? '' : 'courte'}">${h(item.question).replace('___', '<span class="trou">&nbsp;</span>')}</p>
     ${boutonsChoix(melange(item.options))}<div id="avis" aria-live="polite"></div>`);
-  brancherChoix(racine, item.reponse, (juste) => {
+  brancherChoix(racine, item.reponse, (juste, choisi) => {
     if (phrase) $('.trou').textContent = item.reponse;
-    s.valider(juste);
+    s.valider(juste, choisi);
     s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : 'Pas encore', `<p>${h(item.pourquoi)}</p>${phrase ? dire(phrase) : ''}`);
   });
 }
@@ -368,8 +384,8 @@ function poserEntendre(item, s) {
     <div class="espace">${boutonsChoix(melange([item.en, item.contraste]), 'en')}</div><div id="avis" aria-live="polite"></div>`);
   $('#ecouter').addEventListener('click', () => lire(item.en));
   lire(item.en);
-  brancherChoix(racine, item.en, (juste) => {
-    s.valider(juste);
+  brancherChoix(racine, item.en, (juste, choisi) => {
+    s.valider(juste, choisi);
     s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : `C'était « ${h(item.en)} »`, `<p>Compare les deux :</p>${dire(item.en)}${dire(item.contraste)}`);
   });
 }
@@ -402,7 +418,7 @@ function poserOrdre(item, s) {
     $('#phrase').querySelectorAll('button').forEach((b) => { b.disabled = true; });
     $('#mots').remove();
     $('#actions').remove();
-    s.valider(juste);
+    s.valider(juste, choisis.map((n) => mots[n]).join(' '));
     s.avis(juste ? 'juste' : 'faux', juste ? 'Juste' : "Pas tout à fait dans l'ordre", `${juste ? '' : '<p>La phrase attendue :</p>'}${dire(item.en)}`, !juste);
   });
   maj();
@@ -423,7 +439,7 @@ function poserVerbe(item, s) {
     $('#reponse button[type=submit]').remove();
     $('#passer').remove();
     const f = familles.find((x) => x.verbes.includes(item));
-    s.valider(a && b);
+    s.valider(a && b, [...racine.querySelectorAll('.champ')].map((c) => c.value.trim() || '…').join(', '));
     s.avis(a && b ? 'juste' : 'faux', a && b ? 'Juste' : a ? 'Le participe est à revoir' : b ? 'Le prétérit est à revoir' : 'Pas encore', `${dire(troisFormes(item))}<p>Famille : ${h(f.titre)}</p>`);
   };
   $('#reponse').addEventListener('submit', (e) => {
@@ -475,7 +491,7 @@ function poserEcrit(item, s) {
     $('#reponse button[type=submit]').remove();
     $('#passer').remove();
     if (type === 'conjugaison') $('.trou').textContent = solution;
-    s.valider(juste);
+    s.valider(juste, texte);
     const explication = r.conseil || (type === 'conjugaison' || type === 'corriger' ? item.pourquoi : '');
     const oublis = r.mots ? `<p class="compris" lang="en">${motsColores(r.mots)}</p>` : '';
     const montrerSolution = !juste && !oublis && type !== 'corriger' && type !== 'dictee';
@@ -575,6 +591,7 @@ function brancherMicro(texte, contraste, journal = () => {}) {
       silences = 0;
       journal('reconnaissance', `OK, compris « ${entendu} »`);
       const { mots, complet } = comparerParole(texte, entendu);
+      consigner({ e: 'parole', i: texte, c: complet ? 1 : 0 });
       const confondu = contraste && comparerParole(contraste, entendu).complet;
       html = `<div class="avis ${complet ? 'juste' : 'faux'}">
         <b class="titre">${complet ? "C'est bien compris" : confondu ? `Le téléphone a compris « ${h(contraste)} »` : "Tout n'a pas été compris"}</b>
@@ -674,6 +691,48 @@ function testMicro() {
   setTimeout(ecrire, 800);
 }
 
+/* ---------- Bilan de la semaine ---------- */
+const NOMS_EXERCICES = {
+  traduire: 'Vocabulaire vers l’anglais', comprendre: 'Vocabulaire vers le français', choix: 'Choisis', temps: 'Quel temps ?', conjugaison: 'Conjugue', corriger: 'Corrige la phrase', ordre: "Remets dans l'ordre",
+  dictee: 'Écoute et écris', entendre: "Qu'entends-tu ?", verbes: 'Verbes irréguliers', verbesTous: 'Verbes irréguliers', 'examen-question': "Questions d'entraînement",
+  fiche: 'Fiches ouvertes', parole: 'Essais de prononciation', dialogue: 'Dialogues terminés', sujet: 'Sujets à l’oral', email: 'E-mails écrits', logimage: 'Logimages terminés', puzzle: 'Puzzles terminés', enquete: 'Enquêtes résolues', examen: 'Entraînements de type examen',
+};
+const enMinutes = (s) => (s < 60 ? 'Moins d’une minute' : `${Math.round(s / 60)} min`);
+const pourcent = (x) => Math.round((x.justes / (x.total ?? x.reponses)) * 100);
+
+function bilanSemaine(decalage = 0) {
+  const debut = decaler(lundi(new Date()), -7 * decalage);
+  const b = calculerBilan(lireHistorique(), lireTemps(), debut);
+  const titres = Object.fromEntries(notions.map((n) => [n.id, n.titre]));
+  const jour = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  const titre = `Du ${jour(debut)} au ${jour(decaler(debut, 6))}`;
+  const exercices = {};
+  for (const [e, n] of Object.entries(b.parExercice)) { const nom = NOMS_EXERCICES[e] || e; exercices[nom] = (exercices[nom] || 0) + n; }
+  const rien = !b.secondes && !b.jours;
+  const evolution = b.avant.reponses >= ASSEZ && b.reponses >= ASSEZ ? ` (${pourcent(b.avant)} % la semaine d'avant)` : '';
+  const reussite = b.reponses >= ASSEZ ? `${pourcent(b)} % justes du premier coup${evolution}` : 'Trop peu de réponses pour un pourcentage';
+  const erreurs = (n) => [...new Map(n.erreurs.filter((e) => e.ecrit).map((e) => [e.attendu, e])).values()].slice(-3);
+
+  afficher(`${retour()}<h1>Bilan de la semaine</h1><p class="espace"><b>${titre}</b></p>
+    ${rien ? '<p>Rien d’enregistré cette semaine-là.</p>' : `<p class="score">${enMinutes(b.secondes)}</p>
+      <p>de temps actif estimé, sur ${b.jours} jour${b.jours > 1 ? 's' : ''}${b.avant.secondes ? ` (${enMinutes(b.avant.secondes)} la semaine d'avant)` : ''}.</p>
+      <p>${b.reponses} réponse${b.reponses > 1 ? 's' : ''}. ${reussite}.</p>
+      ${b.difficiles.length ? `<h2>À revoir</h2>${b.difficiles.map((n) => `<h3>${h(titres[n.id] || n.id)}</h3><p>${n.justes} juste${n.justes > 1 ? 's' : ''} sur ${n.total}.</p>${erreurs(n).map((e) => `<div class="exemple"><p class="rate" lang="en">${h(e.ecrit)}</p><p lang="en">${h(e.attendu)}</p></div>`).join('')}`).join('')}` : ''}
+      ${b.progres.length ? `<h2>En progrès</h2>${b.progres.map((n) => `<p>${h(titres[n.id] || n.id)} : de ${pourcent(n.avant)} % à ${pourcent(n)} %.</p>`).join('')}` : ''}
+      <h2>Ce que tu as fait</h2><div class="liste">${Object.entries(exercices).sort((x, y) => y[1] - x[1]).map(([nom, n]) => `<div class="ligne-bilan"><span>${h(nom)}</span><span>${n}</span></div>`).join('')}</div>
+      <button class="bouton espace" id="copier">Copier le bilan pour ma prof</button>`}
+    <div class="rangee espace"><button class="bouton" id="avant">Semaine d'avant</button><button class="bouton" id="apres" ${decalage ? '' : 'disabled'}>Semaine d'après</button></div>`);
+  $('#avant').addEventListener('click', () => bilanSemaine(decalage + 1));
+  $('#apres').addEventListener('click', () => bilanSemaine(decalage - 1));
+  $('#copier')?.addEventListener('click', async (e) => {
+    const texte = [`Bilan d'anglais. ${titre}`, `Temps actif estimé : ${enMinutes(b.secondes)}, sur ${b.jours} jour(s)`, `${b.reponses} réponses. ${reussite}.`,
+      ...(b.difficiles.length ? ['', 'À revoir :', ...b.difficiles.flatMap((n) => [`- ${titres[n.id] || n.id} : ${n.justes} sur ${n.total}`, ...erreurs(n).map((x) => `  écrit : ${x.ecrit} / attendu : ${x.attendu}`)])] : []),
+      ...(b.progres.length ? ['', 'En progrès :', ...b.progres.map((n) => `- ${titres[n.id] || n.id} : de ${pourcent(n.avant)} % à ${pourcent(n)} %`)] : []),
+      '', 'Travail fait :', ...Object.entries(exercices).map(([nom, n]) => `- ${nom} : ${n}`)].join('\n');
+    try { await navigator.clipboard.writeText(texte); e.target.textContent = 'Copié'; } catch { e.target.textContent = 'Copie impossible : fais une capture d’écran'; }
+  });
+}
+
 /* ---------- Sauvegarde ---------- */
 const jourFr = (d) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -718,6 +777,8 @@ function router() {
   else if (page === 'exercice') exercice(a);
   else if (page === 'seance') seance();
   else if (page === 'faibles') faibles(a);
+  else if (page === 'bilan') bilanSemaine();
+  else if (ateliers && ['dialogue', 'sujet', 'email', 'entrainement'].includes(page)) ateliers[page](a);
   else if (page === 'sauvegarde') ecranSauvegarde();
   else if (page === 'verbes') listeVerbes();
   else if (jeux && ['logimage', 'puzzle', 'enquete'].includes(page)) jeux[page](a);
@@ -793,6 +854,7 @@ async function demarrer() {
       if (sons) chargerSons(sons, (p) => tampon('data/' + p));
     }
     notions = contenuNotions || [];
+    ateliers = creerAteliers({ $, h, dire, afficher, retour, entree, lecons: actives, surSortie: (f) => { nettoyer = f; } });
     if (contenuJeux) jeux = creerJeux({ $, h, dire, afficher, retour, entree, jeux: contenuJeux, question: questionDeJeu, vocabulaire: () => tous('vocabulaire'), verbes: tousVerbes });
   } catch {
     racine.innerHTML = '<h1>Anglais</h1><p class="espace">Le contenu n’a pas pu être chargé. Vérifie la connexion, puis rouvre l’application.</p>';
@@ -800,6 +862,7 @@ async function demarrer() {
   }
   try { portee = localStorage.getItem(CLE_PORTEE) || 'tout'; } catch { /* valeur par défaut */ }
   if (portee !== 'tout' && !lecons.some((l) => l.id === portee)) portee = 'tout';
+  compterTemps();
   navigator.storage?.persist?.().catch(() => {}); // demande au téléphone de ne pas effacer la progression
   window.addEventListener('hashchange', router);
   router();

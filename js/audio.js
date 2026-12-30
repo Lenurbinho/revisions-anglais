@@ -59,6 +59,7 @@ export const etatSons = () => (noms.length ? `${paquets.size} paquets sur ${noms
 function jouer(texte, fin, liste = index) {
   const s = liste[texte];
   if (!s || !paquets.has(s[0])) return lireSynthese(texte, liste === lents ? 0.5 : 1, fin);
+  document.dispatchEvent(new Event('activite')); // compte dans le temps actif
   if (adresse) URL.revokeObjectURL(adresse);
   adresse = URL.createObjectURL(new Blob([paquets.get(s[0]).slice(s[1], s[1] + s[2])], { type: 'audio/mpeg' }));
   lecteur.src = adresse;
@@ -77,11 +78,12 @@ export function lireLentement(texte) {
   jouer(texte, null, lents);
 }
 
-export function lireSuite(textes) {
+export function lireSuite(textes, fini) {
   silence();
   const monTour = tour;
   const suite = (i) => {
-    if (i >= textes.length || monTour !== tour) return;
+    if (monTour !== tour) return;
+    if (i >= textes.length) return fini?.();
     jouer(textes[i], () => setTimeout(() => suite(i + 1), 350));
   };
   suite(0);
@@ -114,10 +116,11 @@ export const messageErreur = (code) => ERREURS[code] || `La reconnaissance vocal
 let ecouteEnCours = null;
 
 // Renvoie { arreter, resultat } ; resultat = promesse du texte compris, ou erreur avec un code.
-export function ecouter(dureeMax = 9000) {
+export function ecouter(dureeMax = 9000, longue = false) {
   silence();
   const r = new Reconnaissance();
   r.lang = 'en-GB';
+  r.continuous = longue && !ANDROID; // une réponse de deux phrases contient des pauses ; sur Android, ce mode répète les mots
   r.interimResults = true; // sur iPhone, le résultat « final » n'arrive pas toujours
   r.maxAlternatives = 1;
   let texte = '';

@@ -22,7 +22,8 @@ export function formesLongues(s) {
     .replace(/'m\b/g, ' am')
     .replace(/'re\b/g, ' are')
     .replace(/'ve\b/g, ' have')
-    .replace(/'ll\b/g, ' will');
+    .replace(/'ll\b/g, ' will')
+    .replace(/'d like\b/g, ' would like');
   const variantes = /'s\b/.test(t) ? [t.replace(/'s\b/g, ' is'), t.replace(/'s\b/g, ' has'), t] : [t];
   return variantes.map((v) => v.replace(/\s+/g, ' ').trim());
 }
@@ -132,4 +133,42 @@ function comparerMots(a, b) {
     else { mots.push({ mot: a[i], ok: false }); i++; }
   }
   return { mots, complet: mots.every((m) => m.ok) && a.length === b.length };
+}
+
+/* ---------- Texte libre : dialogues et e-mails ---------- */
+const enMots = (s) => ` ${motsParles(s).join(' ')} `;
+
+// Vrai si le texte contient une des formes, contractions et nombres en chiffres compris.
+export function contientExpression(texte, formes) {
+  const textes = formesLongues(texte).map(enMots);
+  return formes.some((f) => formesLongues(f).some((x) => textes.some((t) => t.includes(enMots(x)))));
+}
+
+const PASSE_FINI = '(yesterday|last (week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(two|three|\\d+) (days|weeks|months) ago)';
+const DUREE = '(one|two|three|four|five|six|seven|eight|nine|ten|a|an|a few|several|\\d+) (minute|hour|day|week|month|year)s?\\b(?! ago)';
+// Erreurs habituelles, repérées seulement quand la tournure est presque sûrement fausse.
+const PIEGES = [
+  [/\b(i am|i'm|you are|you're|we are|we're|they are|they're|he is|he's|she is|she's)( not)? agree\b/, 'agree est déjà un verbe : I agree, I don’t agree.'],
+  [/\binterested (of|for|by)\b/, 'interested in + nom ou verbe en -ing.'],
+  [/\binterested to (?!know|hear|see|learn|read)\w+/, 'interested in + verbe en -ing : interested in ordering.'],
+  [new RegExp(`\\b(since|during) ${DUREE}`), 'Pour une durée : for. for two weeks, mais since Monday.'],
+  [/\bresponsible (of|to (prepare|send|check|deal|work|manage|organise|organize|coordinate|answer))\b/, 'responsible for + nom ou verbe en -ing.'],
+  [/\bresponsibilities (also )?include to\b/, 'include + verbe en -ing : include working.'],
+  [/\b(do|make|pass) an order\b/, 'On dit place an order.'],
+  [/\bwish you a (good|nice|great) (day|evening|weekend)\b/, 'Pour conclure : Have a good day.'],
+  [/\bexpedited\b/, 'Pour « expédié » : sent ou dispatched.'],
+  [/\b(listen|listening|listened) (the|your|my|this|a)\b/, 'listen to + nom.'],
+  [/\bdid(n't| not| you| he| she| they| we| i| it)( not)? (received|sent|ordered|checked|confirmed|paid|asked|had|went|made|found|called)\b/, 'Après did, le verbe reste à la base : did you receive, I didn’t send.'],
+  [new RegExp(`\\b(have|has|'ve)( just| already)? (received|sent|paid|checked|ordered|contacted|called|placed|confirmed|prepared)( (?!(you|we|i|they|he|she|placed|sent|from|of)\\b)\\w+){0,3} ${PASSE_FINI}`), 'Moment terminé (yesterday, last week…) : Past Simple. We sent it yesterday.'],
+  [/\b(i|we) (work|live|wait|am working|are working|am waiting|are waiting)( \w+){0,3} since\b/, 'Commencé avant et toujours en cours : I have been working since Monday.'],
+  [/\binformations\b/, 'information ne prend jamais de -s.'],
+  [/\bhow long for\b/, 'How long suffit, sans for : How long have you known her?'],
+  [/\blook(ing)? forward to (hear|meet|receive|see|speak|work)\b/, 'look forward to + verbe en -ing : I look forward to hearing from you.'],
+];
+export function repererErreurs(texte) {
+  const phrases = texte.split(/[.!?\n]+/).map(normaliser);
+  return PIEGES.flatMap(([motif, conseil]) => {
+    const trouve = phrases.map((p) => p.match(motif)).find(Boolean);
+    return trouve ? [{ passage: trouve[0], conseil }] : [];
+  });
 }
