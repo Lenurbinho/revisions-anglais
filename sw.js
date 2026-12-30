@@ -1,6 +1,6 @@
 // L'app s'ouvre toujours depuis la copie du téléphone, même sans réseau. Une nouvelle version est
 // téléchargée en entier avant de remplacer l'ancienne : jamais un mélange des deux.
-const VERSION = 'a521a5b8617f'; // remplacé par outils/publier.mjs à chaque publication
+const VERSION = 'daecebfada17'; // remplacé par outils/publier.mjs à chaque publication
 const CACHE = `anglais-app-${VERSION}`;
 const SONS = 'anglais-sons';
 const ANCIEN = 'anglais-v2'; // première organisation, qui passait d'abord par le réseau

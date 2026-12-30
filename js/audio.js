@@ -201,10 +201,46 @@ const ecoutable = (url) => new Promise((ok) => {
   a.load();
 });
 
+// Un très court enregistrement pour savoir si le micro donne vraiment du son.
+const essaiMicro = (flux) => new Promise((ok) => {
+  const m = new MediaRecorder(flux);
+  const morceaux = [];
+  m.ondataavailable = (e) => { if (e.data.size) morceaux.push(e.data); };
+  m.onerror = () => ok({ bon: false, taille: 0 });
+  m.onstop = async () => {
+    const son = new Blob(morceaux, { type: m.mimeType });
+    const url = URL.createObjectURL(son);
+    const bon = son.size > 0 && await ecoutable(url);
+    URL.revokeObjectURL(url);
+    ok({ bon, taille: son.size });
+  };
+  m.start();
+  setTimeout(() => m.state !== 'inactive' && m.stop(), 500);
+});
+
+// Sur iPhone, un son joué juste avant peut laisser le micro muet : on libère le lecteur, on vérifie, on redemande.
+async function microVerifie() {
+  lecteur.removeAttribute('src');
+  lecteur.load();
+  const essais = [];
+  for (const pause of [300, 800, 1500]) {
+    await attendre(pause);
+    const flux = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const [piste] = flux.getAudioTracks();
+    const muet = !!piste?.muted;
+    if (muet) await Promise.race([new Promise((ok) => piste.addEventListener('unmute', ok, { once: true })), attendre(1500)]);
+    const { bon, taille } = await essaiMicro(flux);
+    if (bon) return flux;
+    essais.push(`${muet ? 'muet ' : ''}${taille} o`);
+    flux.getTracks().forEach((t) => t.stop());
+  }
+  throw Object.assign(new Error('vide'), { detail: `essais ${essais.join(', ')}` });
+}
+
 // Renvoie { arreter, resultat } ; resultat = promesse de l'adresse du son enregistré, ou erreur « vide ».
 export async function enregistrer(dureeMax = 60000, verifier = false) {
   silence();
-  const flux = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const flux = verifier ? await microVerifie() : await navigator.mediaDevices.getUserMedia({ audio: true });
   const m = new MediaRecorder(flux);
   const morceaux = [];
   const resultat = new Promise((ok, ko) => {
@@ -216,7 +252,7 @@ export async function enregistrer(dureeMax = 60000, verifier = false) {
       const url = URL.createObjectURL(son);
       if (son.size && (!verifier || await ecoutable(url))) return ok(url);
       URL.revokeObjectURL(url);
-      ko(new Error('vide'));
+      ko(Object.assign(new Error('vide'), { detail: `prise ${son.size} o, ${m.mimeType}` }));
     };
   });
   m.start();

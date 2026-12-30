@@ -58,9 +58,9 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
       ecrire();
       minuterie = setInterval(() => { reste--; ecrire(); if (reste <= 0) { clearInterval(minuterie); enCours?.arreter(); } }, 1000);
     };
-    function pret(message = '') {
+    function pret(message = '', detail = '') {
       enCours = null;
-      zone.innerHTML = `${message ? `<div class="avis neutre"><p>${h(message)}</p></div>` : ''}<div class="pile">
+      zone.innerHTML = `${message ? `<div class="avis neutre"><p>${h(message)}</p>${detail ? `<p class="petit doux">Détail technique : ${h(detail)}</p>` : ''}</div>` : ''}<div class="pile">
         ${peutParler ? '<button class="bouton plein" data-micro="parler">Répondre</button>' : ''}
         ${peutEnregistrer ? `<button class="bouton ${peutParler ? '' : 'plein'}" data-micro="enregistrer">${peutParler ? "M'enregistrer plutôt" : "M'enregistrer"}</button>` : ''}
         ${reconnaissance ? '<button class="bouton" data-micro="ecrire">Écrire ma réponse</button>' : ''}
@@ -108,7 +108,7 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
         clearInterval(minuterie);
         if (quitte) return;
         if (['no-speech', 'vide'].includes(err.message)) silences++;
-        pret(err.message === 'vide' || silences > 1 ? `Rien entendu. ${MICRO_BLOQUE}${reconnaissance ? ' Tu peux aussi écrire ta réponse.' : ''}` : err.name === 'NotAllowedError' ? messageErreur('not-allowed') : quoi === 'parler' ? `${err.message === 'interrompu' ? 'L’écoute a été coupée.' : messageErreur(err.message)}${peutEnregistrer ? ' Tu peux aussi t’enregistrer ou écrire.' : ''}` : "L'enregistrement n'a pas fonctionné.");
+        pret(err.message === 'vide' || silences > 1 ? `Rien entendu. ${MICRO_BLOQUE}${reconnaissance ? ' Tu peux aussi écrire ta réponse.' : ''}` : err.name === 'NotAllowedError' ? messageErreur('not-allowed') : quoi === 'parler' ? `${err.message === 'interrompu' ? 'L’écoute a été coupée.' : messageErreur(err.message)}${peutEnregistrer ? ' Tu peux aussi t’enregistrer ou écrire.' : ''}` : "L'enregistrement n'a pas fonctionné.", quoi === 'enregistrer' ? err.detail || err.name : '');
       }
     });
   }
