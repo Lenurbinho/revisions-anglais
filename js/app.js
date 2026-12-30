@@ -2,8 +2,9 @@ import { corrigerConjugaison, corrigerVocabulaire, corrigerPhrase, corrigerDicte
 import { sansMarques, phraseConjugaison, phraseChoix, troisFormes, estDictable } from './textes.js';
 import { creerJeux } from './jeux.js';
 import { noter, choisir, acquis, niveau } from './progression.js';
-import { consigner, repecherDernier, compterTemps, lireHistorique, lireTemps, calculerBilan, lundi, decaler, ASSEZ } from './suivi.js';
+import { consigner, repecherDernier, compterTemps, lireHistorique, lireTemps, calculerBilan, lundi, decaler, ASSEZ, fait, erreursEnCours, CLE_BROUILLONS } from './suivi.js';
 import { creerAteliers } from './ateliers.js';
+import { creerCours, noterPourLaProf, questionsEnAttente } from './cours.js';
 import { lireSauvegarde, sauvegarder, restaurer, derniereSauvegarde, questionsVues } from './sauvegarde.js';
 import { ouvrir, ouvrirPaquet } from './coffre.js';
 import { capacites, lire, lireLentement, lireSuite, chargerSons, etatSons, silence, ecouter, enregistrer, messageErreur, MICRO_BLOQUE, SANS_COUPURE, voixBritanniques } from './audio.js';
@@ -15,6 +16,7 @@ let familles = []; // verbes irréguliers
 let notions = [];
 let jeux = null;
 let ateliers = null; // dialogues, e-mails, sujets et entraînement de type examen
+let cours = null; // préparation du cours particulier
 let nettoyer = () => {}; // arrête micro et son quand on quitte un écran
 
 const h = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -95,13 +97,16 @@ function accueil() {
   }).join('');
   const comprendre = actives().flatMap((l) => l.comprehension || []);
   const usuels = tousVerbes().filter((v) => v.usuel).map((v) => v.id);
+  const nbErreurs = carnet().length;
+  const nbQuestions = questionsEnAttente();
 
   afficher(`
     <h1>Anglais</h1>
     ${nouvelleVersion ? '<div class="avis neutre"><p>Une nouvelle version est prête.</p><button class="bouton" id="installer">L’installer</button></div>' : ''}
     ${choix}
-    <div class="espace"><button class="bouton plein" data-aller="#/seance">Séance du jour, 10 minutes</button>
-      ${notions.length ? '<button class="bouton" style="margin-top:10px" data-aller="#/faibles">Travailler mes points faibles</button>' : ''}</div>
+    <div class="espace"><button class="bouton plein" data-aller="#/seance">Séance du jour, 10 minutes environ</button>
+      ${notions.length ? '<button class="bouton" style="margin-top:10px" data-aller="#/faibles">Travailler mes points faibles</button>' : ''}
+      ${nbErreurs ? `<button class="bouton" style="margin-top:10px" data-aller="#/erreurs">Mon carnet d’erreurs (${nbErreurs})</button>` : ''}</div>
     ${rubrique('Réviser', fiches)}
     ${rubrique("S'entraîner", exos)}
     ${rubrique('Jeux', jeux?.menu())}
@@ -109,7 +114,7 @@ function accueil() {
     ${rubrique("S'exprimer", ateliers?.menu())}
     ${rubrique('Prononcer', parler)}
     ${rubrique('Verbes irréguliers', entree('#/verbes', 'La liste, par familles') + entree('#/exercice/verbes', 'Trois formes', 'Les verbes usuels', `${acquis(usuels)} / ${usuels.length}`) + entree('#/exercice/verbesTous', 'Trois formes', 'Toute la liste', `${acquis(tousVerbes().map((v) => v.id))} / ${tousVerbes().length}`))}
-    ${rubrique('Suivi', entree('#/bilan', 'Bilan de la semaine', 'Temps, exercices et notions à revoir') + entree('#/sauvegarde', 'Sauvegarder ma progression') + entree('#/micro', 'Tester le son et le micro'))}`);
+    ${rubrique('Suivi', entree('#/cours', 'Préparer mon cours', 'Mes questions et mon travail, pour ma prof', nbQuestions || '') + entree('#/bilan', 'Bilan de la semaine', 'Temps, exercices et notions à revoir') + entree('#/sauvegarde', 'Sauvegarder ma progression') + entree('#/micro', 'Tester le son et le micro'))}`);
   $('#installer')?.addEventListener('click', installerVersion);
   $('#portee').addEventListener('change', (e) => {
     portee = e.target.value;
@@ -119,7 +124,7 @@ function accueil() {
 }
 
 const SORTES = { dialogue: 'Dialogue à écouter', message: 'Message à écouter', lecture: 'Texte à lire' };
-const listeComprendre = () => actives().flatMap((l) => (l.comprehension || []).map((c) => entree(`#/comprendre/${l.id}/${c.id}`, `<span lang="en">${h(c.titre)}</span>`, `${portee === 'tout' ? `${h(l.titre)}, ` : ''}${portee === 'tout' ? SORTES[c.sorte].toLowerCase() : SORTES[c.sorte]}`))).join('');
+const listeComprendre = () => actives().flatMap((l) => (l.comprehension || []).map((c) => entree(`#/comprendre/${l.id}/${c.id}`, `<span lang="en">${h(c.titre)}</span>`, `${portee === 'tout' ? `${h(l.titre)}, ` : ''}${portee === 'tout' ? SORTES[c.sorte].toLowerCase() : SORTES[c.sorte]}`, fait('texte', `${l.id}/${c.id}`) ? 'Fait' : ''))).join('');
 
 function sommaire(idLecon, genre) {
   const l = lecons.find((x) => x.id === idLecon);
@@ -179,7 +184,7 @@ function comprendreTexte(idLecon, id) {
       <div class="pile espace"><button class="bouton ${dialogue ? '' : 'plein'}" id="questions">Répondre aux ${c.questions.length} questions</button></div>`);
     $('#toutLire').addEventListener('click', () => lireSuite(textes));
     $('#voir').addEventListener('click', () => { visible = !visible; montrer(); });
-    $('#questions').addEventListener('click', () => lancerSerie(c.titre, c.questions.map((item) => ({ type: 'choix', item })), { refaire: montrer, dansLOrdre: true }));
+    $('#questions').addEventListener('click', () => lancerSerie(c.titre, c.questions.map((item) => ({ type: 'choix', item })), { refaire: montrer, fini: () => consigner({ e: 'texte', i: `${idLecon}/${id}` }) }));
   };
   nettoyer = silence;
   montrer();
@@ -200,11 +205,11 @@ function exercice(type) {
   lancerSerie(x.titre, choisir(banque, LONGUEUR, x.cle).map((item) => ({ type, item })), { refaire: () => exercice(type) });
 }
 
-// Un mélange de tous les types, avec en priorité ce qui est à revoir.
+// Douze questions de tous les types, avec en priorité ce qui est à revoir, puis une dernière étape pour s'exprimer ou comprendre.
 function seance() {
-  const parType = { traduire: 3, comprendre: 1, choix: 2, temps: 1, conjugaison: 2, corriger: 1, ordre: 1, dictee: 1, entendre: 1, verbes: 2 };
+  const parType = { traduire: 2, comprendre: 1, choix: 2, temps: 1, conjugaison: 1, corriger: 1, ordre: 1, dictee: 1, entendre: 1, verbes: 1 };
   const questions = Object.entries(parType).flatMap(([type, n]) => choisir(EXERCICES[type].banque(), n, EXERCICES[type].cle).map((item) => ({ type, item })));
-  lancerSerie('Séance du jour', melange(questions), { refaire: seance });
+  lancerSerie('Séance du jour', melange(questions), { refaire: seance, etape: ateliers?.derniereEtape() });
 }
 
 /* ---------- Points faibles ---------- */
@@ -242,6 +247,25 @@ function faibles(id) {
     ${liste.length ? `<div class="liste">${liste.slice(0, 5).map((b) => entree(`#/faibles/${b.id}`, h(b.titre), `${b.ratees.length} à reprendre sur ${b.vues} questions vues`)).join('')}</div>` : '<div class="pile"><button class="bouton plein" data-aller="#/seance">Séance du jour</button></div>'}`);
 }
 
+/* ---------- Carnet d'erreurs ---------- */
+// Les questions dont la dernière réponse est fausse, retrouvées dans les leçons choisies.
+function carnet() {
+  const connues = new Map();
+  for (const [type, x] of Object.entries(EXERCICES)) if (type !== 'verbes') for (const item of x.banque()) connues.set(x.cle(item), { type, item });
+  return erreursEnCours(lireHistorique()).filter((e) => connues.has(e.i)).map((e) => ({ ...connues.get(e.i), ecrit: e.s, fois: e.fois }));
+}
+function erreurs() {
+  const liste = carnet();
+  const lot = liste.slice(0, LONGUEUR);
+  afficher(`${retour()}<h1>Mon carnet d'erreurs</h1>
+    <p class="espace">${liste.length ? 'Tes réponses à reprendre, les plus récentes d’abord. Une réponse juste du premier coup sort du carnet.' : 'Le carnet est vide. Une réponse fausse dans un exercice s’ajoute ici.'}</p>
+    ${lot.length ? `<button class="bouton plein" id="refaire">${lot.length > 1 ? `Refaire ces ${lot.length} questions` : 'Refaire cette question'}</button>
+      <div class="espace">${lot.map((q) => { const [en, note] = RAPPEL[q.type](q.item); return `<div class="exemple"><p class="doux petit">${EXERCICES[q.type].titre}${q.fois > 1 ? `, raté ${q.fois} fois` : ''}</p>
+        <p class="rate"${['comprendre', 'temps'].includes(q.type) ? '' : ' lang="en"'}>${q.ecrit ? h(q.ecrit) : 'Pas de réponse'}</p>${en ? dire(en) : ''}<p class="doux">${h(note)}</p></div>`; }).join('')}</div>
+      ${liste.length > lot.length ? `<p class="doux">Encore ${liste.length - lot.length} ensuite.</p>` : ''}` : '<div class="pile"><button class="bouton plein" data-aller="#/seance">Séance du jour</button></div>'}`);
+  $('#refaire')?.addEventListener('click', () => lancerSerie("Mon carnet d'erreurs", melange(lot), { refaire: erreurs }));
+}
+
 // Garde la réponse dans l'historique. Une réponse fausse est gardée en entier, pour le bilan.
 function garderTrace(type, item, juste, saisie = '') {
   const attendu = type === 'comprendre' ? item.fr : type === 'choix' ? phraseChoix(item) ?? `${item.question} ${item.reponse}` : type === 'temps' ? `${item.reponse} : « ${sansMarques(item.phrase)} »` : RAPPEL[type](item)[0];
@@ -257,6 +281,7 @@ function questionDeJeu(entete, suite, quitter) {
   let resultat = false;
   const s = {
     type,
+    item,
     reprise: false,
     entete: () => entete,
     valider(juste, saisie) { resultat = juste; noter(x.cle(item), juste); garderTrace(type, item, juste, saisie); },
@@ -268,8 +293,12 @@ function questionDeJeu(entete, suite, quitter) {
 }
 
 function montrerAvis(serie, continuer, classe, texte, corps, equivalent = false) {
-  $('#avis').innerHTML = `<div class="avis ${classe}"><b class="titre">${texte}</b>${corps}${equivalent && !serie.reprise ? '<button class="lien" id="repecher">Ma réponse voulait dire la même chose</button>' : ''}</div><button class="bouton plein" id="suivant">Continuer</button>`;
+  $('#avis').innerHTML = `<div class="avis ${classe}"><b class="titre">${texte}</b>${corps}${equivalent && !serie.reprise ? '<button class="lien" id="repecher">Ma réponse voulait dire la même chose</button>' : ''}${classe === 'faux' ? '<button class="lien" id="noter">Noter pour ma prof</button>' : ''}</div><button class="bouton plein" id="suivant">Continuer</button>`;
   $('#repecher')?.addEventListener('click', (e) => { serie.repecher(); e.target.replaceWith('Compté juste.'); });
+  $('#noter')?.addEventListener('click', (e) => {
+    const [en, note] = RAPPEL[serie.type](serie.item);
+    e.target.replaceWith(noterPourLaProf(`À m'expliquer : « ${en || note} »`) ? 'Noté dans « Préparer mon cours ».' : 'Le téléphone n’a pas pu garder cette note.');
+  });
   $('#suivant').addEventListener('click', continuer);
   $('#suivant').focus({ preventScroll: true });
   $('#suivant').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -290,7 +319,8 @@ const RAPPEL = {
   verbesTous: (x) => [troisFormes(x), x.fr],
 };
 
-function lancerSerie(titre, questions, { refaire }) {
+// etape : activité proposée à la fin (séance du jour). fini : appelée une fois, quand toutes les questions sont faites.
+function lancerSerie(titre, questions, { refaire, etape = null, fini = () => {} }) {
   const file = questions.map((q) => ({ ...q, reprise: false }));
   const rates = [];
   let i = 0;
@@ -299,6 +329,7 @@ function lancerSerie(titre, questions, { refaire }) {
 
   const serie = {
     get type() { return file[i].type; },
+    get item() { return file[i].item; },
     get reprise() { return file[i].reprise; },
     entete: () => `${retour('#/', 'Quitter')}
       <div class="avance" role="progressbar" aria-valuemin="0" aria-valuemax="${file.length}" aria-valuenow="${i}" aria-label="Avancement"><i style="width:${(i / file.length) * 100}%"></i></div>
@@ -329,13 +360,15 @@ function lancerSerie(titre, questions, { refaire }) {
   const suivant = () => { silence(); i++; if (i < file.length) poser(); else bilan(); };
 
   function bilan() {
+    fini();
     afficher(`${retour()}<h1>${h(titre)}</h1>
       <p class="score">${justes} / ${questions.length}</p>
       <p>${rates.length ? 'Juste du premier coup. Ces points reviendront en priorité :' : 'Tout est juste du premier coup.'}</p>
       ${rates.map((q) => { const [en, note] = RAPPEL[q.type](q.item); return `<div class="exemple">${en ? dire(en) : ''}<p class="doux">${h(note)}</p></div>`; }).join('')}
+      ${etape ? `<div class="avis neutre"><b class="titre">Dernière étape : ${etape.nom}</b><p>Quelques minutes pour utiliser ton anglais.${etape.vers.startsWith('#/email') ? ' Trois phrases suffisent : ton brouillon est gardé.' : ''}</p><button class="bouton plein" data-aller="${etape.vers}">Continuer la séance</button></div>` : ''}
       <div class="pile espace">
-        ${rates.length ? '<button class="bouton plein" id="erreurs">Refaire mes erreurs</button>' : ''}
-        <button class="bouton ${rates.length ? '' : 'plein'}" id="encore">Recommencer</button>
+        ${rates.length ? `<button class="bouton ${etape ? '' : 'plein'}" id="erreurs">Refaire mes erreurs</button>` : ''}
+        <button class="bouton ${rates.length || etape ? '' : 'plein'}" id="encore">Recommencer</button>
         <button class="bouton" data-aller="#/">Accueil</button>
       </div>`);
     $('#erreurs')?.addEventListener('click', () => lancerSerie(titre, rates, { refaire }));
@@ -697,13 +730,13 @@ function testMicro() {
 const NOMS_EXERCICES = {
   traduire: 'Vocabulaire vers l’anglais', comprendre: 'Vocabulaire vers le français', choix: 'Choisis', temps: 'Quel temps ?', conjugaison: 'Conjugue', corriger: 'Corrige la phrase', ordre: "Remets dans l'ordre",
   dictee: 'Écoute et écris', entendre: "Qu'entends-tu ?", verbes: 'Verbes irréguliers', verbesTous: 'Verbes irréguliers', 'examen-question': "Questions d'entraînement",
-  fiche: 'Fiches ouvertes', parole: 'Essais de prononciation', dialogue: 'Dialogues terminés', sujet: 'Sujets à l’oral', email: 'E-mails écrits', logimage: 'Logimages terminés', puzzle: 'Puzzles terminés', enquete: 'Enquêtes résolues', examen: 'Entraînements de type examen',
+  fiche: 'Fiches ouvertes', parole: 'Essais de prononciation', dialogue: 'Dialogues terminés', sujet: 'Sujets à l’oral', email: 'E-mails écrits', texte: 'Textes et messages travaillés', logimage: 'Logimages terminés', puzzle: 'Puzzles terminés', enquete: 'Enquêtes résolues', examen: 'Entraînements de type examen',
 };
 const enMinutes = (s) => (s < 60 ? 'Moins d’une minute' : `${Math.round(s / 60)} min`);
 const pourcent = (x) => Math.round((x.justes / (x.total ?? x.reponses)) * 100);
 
-function bilanSemaine(decalage = 0) {
-  const debut = decaler(lundi(new Date()), -7 * decalage);
+// Tout ce que montrent l'écran du bilan et le texte pour la prof, pour sept jours à partir de debut.
+function preparerBilan(debut) {
   const b = calculerBilan(lireHistorique(), lireTemps(), debut);
   const titres = Object.fromEntries(notions.map((n) => [n.id, n.titre]));
   const jour = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
@@ -714,7 +747,15 @@ function bilanSemaine(decalage = 0) {
   const evolution = b.avant.reponses >= ASSEZ && b.reponses >= ASSEZ ? ` (${pourcent(b.avant)} % la semaine d'avant)` : '';
   const reussite = b.reponses >= ASSEZ ? `${pourcent(b)} % justes du premier coup${evolution}` : 'Trop peu de réponses pour un pourcentage';
   const erreurs = (n) => [...new Map(n.erreurs.filter((e) => e.ecrit).map((e) => [e.attendu, e])).values()].slice(-3);
+  const texte = () => [`Bilan d'anglais. ${titre}`, `Temps actif estimé : ${enMinutes(b.secondes)}, sur ${b.jours} jour${b.jours > 1 ? 's' : ''}`, `${b.reponses} réponse${b.reponses > 1 ? 's' : ''}. ${reussite}.`,
+    ...(b.difficiles.length ? ['', 'À revoir :', ...b.difficiles.flatMap((n) => [`- ${titres[n.id] || n.id} : ${n.justes} sur ${n.total}`, ...erreurs(n).map((x) => `  écrit : ${x.ecrit} / attendu : ${x.attendu}`)])] : []),
+    ...(b.progres.length ? ['', 'En progrès :', ...b.progres.map((n) => `- ${titres[n.id] || n.id} : de ${pourcent(n.avant)} % à ${pourcent(n)} %`)] : []),
+    '', 'Travail fait :', ...Object.entries(exercices).map(([nom, n]) => `- ${nom} : ${n}`)].join('\n');
+  return { b, titres, titre, exercices, rien, reussite, erreurs, texte };
+}
 
+function bilanSemaine(decalage = 0) {
+  const { b, titres, titre, exercices, rien, reussite, erreurs, texte } = preparerBilan(decaler(lundi(new Date()), -7 * decalage));
   afficher(`${retour()}<h1>Bilan de la semaine</h1><p class="espace"><b>${titre}</b></p>
     ${rien ? '<p>Rien d’enregistré cette semaine-là.</p>' : `<p class="score">${enMinutes(b.secondes)}</p>
       <p>de temps actif estimé, sur ${b.jours} jour${b.jours > 1 ? 's' : ''}${b.avant.secondes ? ` (${enMinutes(b.avant.secondes)} la semaine d'avant)` : ''}.</p>
@@ -727,12 +768,16 @@ function bilanSemaine(decalage = 0) {
   $('#avant').addEventListener('click', () => bilanSemaine(decalage + 1));
   $('#apres').addEventListener('click', () => bilanSemaine(decalage - 1));
   $('#copier')?.addEventListener('click', async (e) => {
-    const texte = [`Bilan d'anglais. ${titre}`, `Temps actif estimé : ${enMinutes(b.secondes)}, sur ${b.jours} jour(s)`, `${b.reponses} réponses. ${reussite}.`,
-      ...(b.difficiles.length ? ['', 'À revoir :', ...b.difficiles.flatMap((n) => [`- ${titres[n.id] || n.id} : ${n.justes} sur ${n.total}`, ...erreurs(n).map((x) => `  écrit : ${x.ecrit} / attendu : ${x.attendu}`)])] : []),
-      ...(b.progres.length ? ['', 'En progrès :', ...b.progres.map((n) => `- ${titres[n.id] || n.id} : de ${pourcent(n.avant)} % à ${pourcent(n)} %`)] : []),
-      '', 'Travail fait :', ...Object.entries(exercices).map(([nom, n]) => `- ${nom} : ${n}`)].join('\n');
-    try { await navigator.clipboard.writeText(texte); e.target.textContent = 'Copié'; } catch { e.target.textContent = 'Copie impossible : fais une capture d’écran'; }
+    try { await navigator.clipboard.writeText(texte()); e.target.textContent = 'Copié'; } catch { e.target.textContent = 'Copie impossible : fais une capture d’écran'; }
   });
+}
+
+/* ---------- Préparer mon cours ---------- */
+const bilanRecent = () => { const p = preparerBilan(decaler(new Date(), -6)); return p.rien ? '' : p.texte(); };
+function emailsEcrits() {
+  let brouillons = {};
+  try { brouillons = JSON.parse(localStorage.getItem(CLE_BROUILLONS)) || {}; } catch { /* aucun */ }
+  return lecons.flatMap((l) => l.emails || []).filter((m) => brouillons[m.id]?.trim()).map((m) => ({ id: m.id, titre: m.titre, situation: m.situation, texte: brouillons[m.id].trim() }));
 }
 
 /* ---------- Sauvegarde ---------- */
@@ -779,6 +824,8 @@ function router() {
   else if (page === 'exercice') exercice(a);
   else if (page === 'seance') seance();
   else if (page === 'faibles') faibles(a);
+  else if (page === 'erreurs') erreurs();
+  else if (page === 'cours') cours();
   else if (page === 'bilan') bilanSemaine();
   else if (ateliers && ['dialogue', 'sujet', 'email', 'entrainement'].includes(page)) ateliers[page](a);
   else if (page === 'sauvegarde') ecranSauvegarde();
@@ -873,6 +920,7 @@ async function demarrer() {
     }
     notions = contenuNotions || [];
     ateliers = creerAteliers({ $, h, dire, afficher, retour, entree, lecons: actives, surSortie: (f) => { nettoyer = f; } });
+    cours = creerCours({ $, h, afficher, retour, bilan: bilanRecent, emails: emailsEcrits });
     if (contenuJeux) jeux = creerJeux({ $, h, dire, afficher, retour, entree, jeux: contenuJeux, question: questionDeJeu, vocabulaire: () => tous('vocabulaire'), verbes: tousVerbes });
   } catch (e) {
     racine.innerHTML = `<h1>Anglais</h1><p class="espace">Le contenu n’a pas pu être chargé. Vérifie la connexion, puis réessaie.</p>

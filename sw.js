@@ -1,13 +1,13 @@
 // L'app s'ouvre toujours depuis la copie du téléphone, même sans réseau. Une nouvelle version est
 // téléchargée en entier avant de remplacer l'ancienne : jamais un mélange des deux.
-const VERSION = 'daecebfada17'; // remplacé par outils/publier.mjs à chaque publication
+const VERSION = 'e1ffa17a76a8'; // remplacé par outils/publier.mjs à chaque publication
 const CACHE = `anglais-app-${VERSION}`;
 const SONS = 'anglais-sons';
 const ANCIEN = 'anglais-v2'; // première organisation, qui passait d'abord par le réseau
 const EST_SON = /\/data\/sons-[0-9a-f]{16}\.bin$/;
 const BASE = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/audio.js', 'js/correction.js', 'js/progression.js', 'js/coffre.js', 'js/sauvegarde.js', 'js/suivi.js', 'js/ateliers.js', 'js/textes.js',
+  'js/app.js', 'js/audio.js', 'js/correction.js', 'js/progression.js', 'js/coffre.js', 'js/sauvegarde.js', 'js/suivi.js', 'js/ateliers.js', 'js/cours.js', 'js/textes.js',
   'js/jeux.js', 'js/logique.js', 'js/scenes.js',
   'icons/icone-180.png', 'icons/icone-192.png',
 ];

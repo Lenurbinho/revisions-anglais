@@ -19,10 +19,10 @@ export const remplir = (texte, detail) => texte.replace(/\{(\w+)\}/g, (m, cle) =
 export const completer = (texte, detail) => majuscule(remplir(texte, detail));
 export const versions = (texte, d) => [...new Set((d.details?.length ? d.details : [{}]).map((x) => completer(texte, x)))];
 
-// Textes dits par une autre voix que la voix habituelle.
-export const textesHomme = (l) => [
-  ...(l.dialogues || []).filter((d) => d.voix === 'homme').flatMap((d) => d.tours.flatMap((t) => versions(t.en, d))),
-  ...(l.comprehension || []).filter((c) => c.voix === 'homme').flatMap((c) => c.paragraphes.map((p) => p.en || p)),
+// Textes dits par une autre voix que la voix habituelle : [texte, voix].
+export const textesAutreVoix = (l) => [
+  ...(l.dialogues || []).filter((d) => d.voix).flatMap((d) => d.tours.flatMap((t) => versions(t.en, d).map((x) => [x, d.voix]))),
+  ...(l.comprehension || []).filter((c) => c.voix).flatMap((c) => c.paragraphes.map((p) => [p.en || p, c.voix])),
 ];
 
 export function textesLecon(l) {

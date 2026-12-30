@@ -230,3 +230,13 @@ textarea.champ.courte { min-height: 110px; }
 .deduction .oui { background: var(--fond-vert); color: var(--vert); font-weight: 700; }
 .deduction .non { color: var(--rouge); }
 .deduction .auto { color: #8c97a8; }
+
+.notes { list-style: none; margin: 0; padding: 0; }
+.notes li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--ligne); }
+.notes li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notes .lien { width: auto; flex: none; }
+.cases small { display: block; }
+.suivi-examen { width: 100%; border-collapse: collapse; }
+.suivi-examen th, .suivi-examen td { padding: 10px 0; text-align: left; border-bottom: 1px solid var(--ligne); }
+.suivi-examen thead th { color: var(--bleu); }
+.suivi-examen tbody th { font-weight: 400; }

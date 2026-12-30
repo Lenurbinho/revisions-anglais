@@ -3,6 +3,8 @@
 
 export const CLE_HISTORIQUE = 'anglais-historique-v1';
 export const CLE_TEMPS = 'anglais-temps-v1';
+export const CLE_COURS = 'anglais-cours-v1'; // questions pour la prof
+export const CLE_BROUILLONS = 'anglais-brouillons'; // e-mails
 const MAX = 6000; // au-delà, les plus anciennes lignes sont oubliées
 
 const lire = (cle, defaut) => { try { return JSON.parse(localStorage.getItem(cle)) || defaut; } catch { return defaut; } };
@@ -13,6 +15,20 @@ let temps = lire(CLE_TEMPS, {});
 export const lireHistorique = () => historique;
 export const lireTemps = () => temps;
 export const fait = (sorte, id) => historique.some((x) => x.e === sorte && x.i === id);
+
+// Date du dernier passage sur une activité, seule ou dans un entraînement de type examen (champ p) ; 0 si jamais faite.
+export const dernierPassage = (sorte, id, lignes = historique) => lignes.reduce((t, x) => ((x.e === sorte && x.i === id) || x.p?.includes(`${sorte}:${id}`) ? Math.max(t, x.t) : t), 0);
+
+// Questions dont la dernière réponse est fausse, les plus récentes d'abord. fois : nombre total d'erreurs.
+export function erreursEnCours(lignes) {
+  const m = new Map();
+  for (const x of lignes) {
+    if (x.j === undefined) continue;
+    const fois = (m.get(x.i)?.fois || 0) + (x.j ? 0 : 1);
+    m.set(x.i, { ...x, fois });
+  }
+  return [...m.values()].filter((x) => !x.j).sort((a, b) => b.t - a.t);
+}
 
 // t : date, e : exercice, i : question, j : 1 juste, 0 faux (absent pour une activité), n : notion,
 // s : réponse écrite et a : réponse attendue (seulement si c'est faux), r : 1 si l'élève a fait compter sa réponse.

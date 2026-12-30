@@ -3,11 +3,12 @@
 import { contientExpression, repererErreurs } from './correction.js';
 import { completer, remplir } from './textes.js';
 import { capacites, lire, lireSuite, silence, ecouter, enregistrer, messageErreur, MICRO_BLOQUE } from './audio.js';
-import { consigner, fait } from './suivi.js';
+import { consigner, fait, dernierPassage, lireHistorique, CLE_BROUILLONS } from './suivi.js';
 import { choisir } from './progression.js';
 
-const CLE_BROUILLONS = 'anglais-brouillons';
 const melange = (t) => choisir(t, t.length, () => '');
+// Le moins récemment fait d'abord ; au hasard entre ceux jamais faits.
+export const moinsRecent = (sorte, liste, cle = (x) => x.id) => melange(liste).sort((a, b) => dernierPassage(sorte, cle(a)) - dernierPassage(sorte, cle(b)))[0];
 const duree = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 // outils : fonctions d'affichage fournies par app.js. surSortie(f) : f est appelée quand on quitte l'écran affiché.
@@ -281,7 +282,7 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
   /* ---------- Entraînement de type examen ---------- */
   // Les parties disponibles selon les leçons choisies ; null s'il en manque une.
   function parties() {
-    const comp = tout('comprehension');
+    const comp = lecons().flatMap((l) => (l.comprehension || []).map((c) => ({ ...c, cle: `${l.id}/${c.id}` })));
     const p = { oral: comp.filter((c) => c.sorte !== 'lecture'), lecture: comp.filter((c) => c.sorte === 'lecture'), email: tout('emails'), sujet: tout('exposes'), dialogue: tout('dialogues') };
     return Object.values(p).every((x) => x.length) ? p : null;
   }
@@ -290,15 +291,14 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
     const p = parties();
     oublierPrises();
     if (!p) return afficher(`${retour()}<h1>Entraînement de type examen</h1><p class="espace">Il faut un texte à lire, un message, un dialogue, un e-mail et un sujet. Choisis « Tout le programme » sur l'accueil.</p>`);
-    const tirer = (l) => melange(l)[0];
-    const s = { oral: tirer(p.oral), lecture: tirer(p.lecture), email: tirer(p.email), sujet: tirer(p.sujet), dialogue: tirer(p.dialogue) };
+    const s = { oral: moinsRecent('texte', p.oral, (c) => c.cle), lecture: moinsRecent('texte', p.lecture, (c) => c.cle), email: moinsRecent('email', p.email), sujet: moinsRecent('sujet', p.sujet), dialogue: moinsRecent('dialogue', p.dialogue) };
     const r = {};
     const entete = (n, titre) => () => `${retour('#/', 'Abandonner')}<p class="doux">Partie ${n} sur 5 : ${titre}</p>`;
     afficher(`${retour()}<h1>Entraînement de type examen</h1>
       <p class="espace">Cinq parties, 30 minutes environ, à faire d'une traite et au calme : comprendre un message, comprendre un texte, écrire un e-mail, parler une minute, répondre à un dialogue.</p>
       <p>Le temps est limité et les corrections arrivent à la fin. L'examen se passe sur ordinateur : entraîne-toi aussi sur un ordinateur.</p>
       <p class="doux">Ce n'est pas le format officiel, qui n'est pas publié en détail. C'est un entraînement aux cinq compétences évaluées.</p>
-      <button class="bouton plein" id="commencer">Commencer</button>`);
+      <button class="bouton plein" id="commencer">Commencer</button>${suiviExamen()}`);
     const textes = s.oral.paragraphes.map((x) => x.en || x);
     $('#commencer').addEventListener('click', () => {
       let restantes = 2;
@@ -326,16 +326,27 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
       const bloc = (titre, c, x) => `<h2>${titre} : ${x.filter((q) => q.juste).length} / ${x.length}</h2>
         ${x.map((q) => `<div class="exemple"><p><b lang="en">${h(q.question)}</b></p><p class="${q.juste ? 'bonne' : 'rate'}">${q.juste ? 'Juste' : q.choisi ? `Ta réponse : <span lang="en">${h(q.choisi)}</span>` : 'Temps écoulé'}</p>${q.juste ? '' : `<p>Réponse : <b lang="en">${h(q.reponse)}</b></p><p class="doux">${h(q.pourquoi)}</p>`}</div>`).join('')}`;
       for (const q of [...r.oral, ...r.lecture]) consigner({ e: 'examen-question', i: q.id, j: q.juste ? 1 : 0, n: 'comprehension', ...(q.juste ? {} : { s: q.choisi || '', a: `${q.question} ${q.reponse}` }) });
-      consigner({ e: 'examen', i: `${s.oral.id}+${s.lecture.id}` });
+      const justes = (x) => x.filter((q) => q.juste).length;
+      consigner({ e: 'examen', i: `${s.oral.cle}+${s.lecture.cle}`, p: [`texte:${s.oral.cle}`, `texte:${s.lecture.cle}`, `email:${s.email.id}`, `sujet:${s.sujet.id}`, `dialogue:${s.dialogue.id}`], o: [justes(r.oral), r.oral.length], l: [justes(r.lecture), r.lecture.length] });
       afficher(`${retour()}<h1>Résultat</h1><p class="espace">Les deux premières parties sont corrigées. Pour les trois autres, réécoute-toi, relis-toi et compare. À l'examen, chaque compétence compte séparément.</p>
         ${bloc('Compréhension orale', s.oral, r.oral)}<h3>Le texte entendu</h3>${textes.map(dire).join('')}
         ${bloc('Compréhension écrite', s.lecture, r.lecture)}
         <h2>Expression écrite</h2>${bilanEmail(s.email, r.email)}
         <h2>Parler en continu</h2><p lang="en"><b>${h(s.sujet.sujet)}</b></p>${bilanSujet(s.sujet, r.sujet)}
-        <h2>Dialogue</h2>${bilanDialogue(r.dialogue.tours, r.dialogue.reponses)}
+        <h2>Dialogue</h2>${bilanDialogue(r.dialogue.tours, r.dialogue.reponses)}${suiviExamen()}
         <div class="pile espace"><button class="bouton plein" data-aller="#/">Accueil</button></div>`);
       surSortie(silence);
     };
+  }
+
+  // Résultats de compréhension des derniers entraînements, le plus récent d'abord.
+  function suiviExamen() {
+    const passes = lireHistorique().filter((x) => x.e === 'examen' && x.o && x.l).slice(-6).reverse();
+    if (!passes.length) return '';
+    const jour = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+    return `<h2>Tes derniers entraînements</h2><table class="suivi-examen"><thead><tr><th scope="col">Date</th><th scope="col">Oral</th><th scope="col">Écrit</th></tr></thead>
+      <tbody>${passes.map((x) => `<tr><th scope="row">${jour(x.t)}</th><td>${x.o[0]} / ${x.o[1]}</td><td>${x.l[0]} / ${x.l[1]}</td></tr>`).join('')}</tbody></table>
+      <p class="doux petit">Compréhension seulement. Les textes changent à chaque fois : regarde la tendance sur plusieurs entraînements, pas un écart d'une question.</p>`;
   }
 
   // Questions minutées, sans correction immédiate.
@@ -362,5 +373,16 @@ export function creerAteliers({ $, h, dire, afficher, retour, entree, lecons, su
     poser(0);
   }
 
-  return { menu, dialogue, sujet, email, entrainement };
+  // La dernière étape de la séance du jour : le genre travaillé il y a le plus longtemps, puis l'activité la moins récente.
+  function derniereEtape() {
+    const textes = lecons().flatMap((l) => (l.comprehension || []).map((c) => ({ cle: `${l.id}/${c.id}`, c })));
+    const genres = [
+      ...['dialogue', 'sujet', 'email'].map((g) => ({ g, l: tout(GENRES[g].champ).map((x) => ({ cle: x.id, vers: `#/${g}/${x.id}`, nom: { dialogue: 'un dialogue', sujet: 'parler une minute', email: 'un e-mail' }[g] })) })),
+      { g: 'texte', l: textes.map(({ cle, c }) => ({ cle, vers: `#/comprendre/${cle}`, nom: c.sorte === 'lecture' ? 'un texte à lire' : 'un message à écouter' })) },
+    ].filter((x) => x.l.length).map((x) => ({ ...x, t: Math.max(...x.l.map((y) => dernierPassage(x.g, y.cle))) }));
+    const choisi = melange(genres).sort((a, b) => a.t - b.t)[0];
+    return choisi ? moinsRecent(choisi.g, choisi.l, (x) => x.cle) : null;
+  }
+
+  return { menu, dialogue, sujet, email, entrainement, derniereEtape };
 }
