@@ -110,6 +110,7 @@ select {
 .frise .mot { position: absolute; top: 0; font-size: 15px; font-weight: 600; color: var(--bleu); }
 .frise.depart .trait::before, .frise.depart .marque { border-color: var(--rouge); }
 .frise.depart .mot { color: var(--rouge); }
+.frise.fini .trait::before { border-top: 2px dashed var(--ligne); }
 .frise .maintenant { left: auto; right: 0; }
 
 /* Exercices */

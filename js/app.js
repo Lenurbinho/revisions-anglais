@@ -141,7 +141,9 @@ const BLOCS = {
   comparaison: (b) => `<div class="comparaison">${[b.gauche, b.droite].map((c) => `<div><h3>${h(c.titre)}</h3><p>${h(c.texte)}</p><p class="indices" lang="en">${h(c.indices)}</p>${dire(c.exemple)}</div>`).join('')}</div>`,
   formes: (b) => `<h3>${h(b.titre)}</h3>${b.lignes.map(([s, r, e]) => `<div class="forme"><span class="signe">${h(s)}</span><div><div class="regle">${h(r)}</div>${dire(e)}</div></div>`).join('')}`,
   exemples: (b) => `<h3>${h(b.titre)}</h3>${b.lignes.map((l) => `<div class="exemple">${dire(l.en)}<p class="doux">${h(l.fr)}</p></div>`).join('')}`,
-  frise: (b) => b.sorte === 'depart'
+  frise: (b) => b.sorte === 'fini'
+    ? `<div class="frise fini"><div class="trait"><span class="mot" style="left:0">${h(b.etiquette)}</span><span class="marque" style="left:0"></span><span class="mot maintenant">maintenant</span></div>${dire(b.en)}</div>`
+    : b.sorte === 'depart'
     ? `<div class="frise depart"><div class="trait"><span class="mot" style="left:0">${h(b.etiquette)}</span><span class="marque" style="left:0"></span><span class="mot maintenant">maintenant</span></div>${dire(b.en)}</div>`
     : `<div class="frise"><div class="trait"><span class="mot" style="left:38%">${h(b.etiquette)}</span><span class="marque" style="left:12%"></span><span class="marque" style="left:80%"></span></div>${dire(b.en)}</div>`,
 };
